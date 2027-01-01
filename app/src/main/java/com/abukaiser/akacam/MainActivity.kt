@@ -228,7 +228,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun setNightVideo(enabled: Boolean) {
+    private fun toggleNightVideoMode(enabled: Boolean) {
         if (enabled && (!video || !ready || recordingActive || nightVideo)) return
         val control = controller.cameraControl ?: return
         val info = controller.cameraInfo ?: return
@@ -294,7 +294,7 @@ class MainActivity : ComponentActivity() {
         val next = if (front) CameraSelector.DEFAULT_BACK_CAMERA else CameraSelector.DEFAULT_FRONT_CAMERA
         runCatching {
             if (!controller.hasCamera(next)) { message = "This camera is unavailable."; return }
-            if (nightVideo) setNightVideo(false)
+            if (nightVideo) toggleNightVideoMode(false)
             if (torch) controller.enableTorch(false)
             if (video) {
                 controller.setVideoCaptureQualitySelector(videoSelector(Quality.HIGHEST))
@@ -319,7 +319,7 @@ class MainActivity : ComponentActivity() {
     private fun setVideoMode(enabled: Boolean) {
         if (captureBusy || recordingActive || !ready || video == enabled) return
         runCatching {
-            if (nightVideo) setNightVideo(false)
+            if (nightVideo) toggleNightVideoMode(false)
             controller.setEnabledUseCases(if (enabled) CameraController.VIDEO_CAPTURE else CameraController.IMAGE_CAPTURE)
             video = enabled
             refreshCapabilities()
@@ -446,7 +446,7 @@ class MainActivity : ComponentActivity() {
         }
         LaunchedEffect(gallery) {
             if (gallery) {
-                if (nightVideo) setNightVideo(false)
+                if (nightVideo) toggleNightVideoMode(false)
                 if (torch) controller.enableTorch(false)
                 controller.unbind()
                 ready = false
@@ -541,7 +541,7 @@ class MainActivity : ComponentActivity() {
             val canChange = ready && !busy
             fun openCreative(night: Boolean) {
                 if (!canChange) return
-                if (nightVideo) setNightVideo(false)
+                if (nightVideo) toggleNightVideoMode(false)
                 if (torch) controller.enableTorch(false)
                 controller.unbind()
                 ready = false
@@ -622,7 +622,7 @@ class MainActivity : ComponentActivity() {
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(if (nightVideo) "Night video on" else "Night video", modifier = Modifier.weight(1f))
-                        Switch(checked = nightVideo, onCheckedChange = { setNightVideo(it) },
+                        Switch(checked = nightVideo, onCheckedChange = { toggleNightVideoMode(it) },
                             enabled = canChange && (nativeLowLight || exposureMax > exposureMin))
                         TextButton(enabled = canChange, onClick = { audioPermission.launch(Manifest.permission.RECORD_AUDIO) }) {
                             Text(if (audioAllowed) "MIC ON" else "MIC OFF")
@@ -663,7 +663,7 @@ class MainActivity : ComponentActivity() {
                 ControlTile("VIDEO",selected=video,enabled=canChange,modifier=Modifier.weight(1f)) { setVideoMode(true) }
                 ControlTile("NIGHT",enabled=canChange,modifier=Modifier.weight(1f)) { openCreative(true) }
                 ControlTile("PRO",enabled=canChange,modifier=Modifier.weight(1f)) {
-                    if (nightVideo) setNightVideo(false)
+                    if (nightVideo) toggleNightVideoMode(false)
                     if(torch) controller.enableTorch(false)
                     controller.unbind(); ready=false; pro=true
                 }
