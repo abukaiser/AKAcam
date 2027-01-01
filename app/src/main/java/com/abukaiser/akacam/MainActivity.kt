@@ -92,6 +92,7 @@ private data class Shot(val uri: Uri, val isVideo: Boolean, val isRaw: Boolean =
 
 class MainActivity : ComponentActivity() {
     private lateinit var controller: LifecycleCameraController
+    private lateinit var updates: AppUpdates
     private var cameraAllowed by mutableStateOf(false)
     private var audioAllowed by mutableStateOf(false)
     private var message by mutableStateOf(" ")
@@ -148,6 +149,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        updates = AppUpdates(this)
         controller = LifecycleCameraController(this)
         controller.zoomState.observe(this) { state ->
             if (state != null) { zoom = state.zoomRatio; maxZoom = state.maxZoomRatio; minZoom = state.minZoomRatio }
@@ -189,6 +191,11 @@ class MainActivity : ComponentActivity() {
                 else CameraScreen()
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (::updates.isInitialized) updates.checkAutomatically()
     }
 
     private fun granted(permission: String) =
@@ -563,6 +570,9 @@ class MainActivity : ComponentActivity() {
         var grid by remember { mutableStateOf(false) }
         var controlsOpen by remember { mutableStateOf(false) }
         var showDiagnostics by remember { mutableStateOf(false) }
+        var overflow by remember { mutableStateOf(false) }
+        var showUpdates by remember { mutableStateOf(false) }
+        if (showUpdates) UpdateScreen(updates) { showUpdates = false }
         var visibleMessage by remember { mutableStateOf("") }
         var blink by remember { mutableStateOf(false) }
         val flashAlpha by animateFloatAsState(if(blink) .42f else 0f,tween(if(blink) 45 else 180),label="shutter flash")
@@ -714,7 +724,13 @@ class MainActivity : ComponentActivity() {
                 }
                 CameraAction("torch", "Torch", selected=torch, enabled=hasFlash && !captureBusy && !nightVideo) { if(!torch) sensorPhoto=false; controller.enableTorch(!torch) }
                 CameraAction("grid", "Grid lines", selected=grid) { grid = !grid }
-                CameraAction(if(controlsOpen) "close" else "tools", "Camera settings", selected=controlsOpen, enabled=canChange || controlsOpen) { controlsOpen = !controlsOpen }
+                Box {
+                    CameraAction("more", if (updates.available != null) "More options · update available" else "More options", selected=updates.available!=null, enabled=!busy) { overflow = true }
+                    DropdownMenu(expanded=overflow,onDismissRequest={overflow=false}) {
+                        DropdownMenuItem(text={Text("Camera settings")},onClick={overflow=false;controlsOpen=true},enabled=canChange)
+                        DropdownMenuItem(text={Text(if(updates.available!=null) "Updates · new version" else "Updates")},onClick={overflow=false;controlsOpen=false;showUpdates=true})
+                    }
+                }
             }
             Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black), contentAlignment = Alignment.Center) {
                 if (cameraAllowed) {
@@ -841,6 +857,7 @@ class MainActivity : ComponentActivity() {
                         Text("Active lens JPEG max: "+megapixelLabel(photoCapabilities.largest)+". "+(if(photoCapabilities.native!=null) "Sensor capture: 1×, flash off, auto exposure; preview may differ." else "No eligible native high-res JPEG found."),color=Color(0xFFB0B0B0),fontSize=10.sp,maxLines=2)
                         TextButton(onClick={controlsOpen=false;openCreative(false,true)},enabled=canChange) {Text("Super Resolution · 25 / 50 / 100 MP",fontSize=12.sp)}
                         TextButton(onClick={showDiagnostics=true},enabled=canChange) {Text("Camera diagnostics · copy report",fontSize=12.sp)}
+                        TextButton(onClick={controlsOpen=false;showUpdates=true},enabled=!busy) {Text("App updates",fontSize=12.sp)}
                         Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                             listOf("4:3","16:9","1:1","Full").forEach { ratio ->
                                 CameraChoice(ratio,frame==ratio,canChange) { if(ratio!="4:3") sensorPhoto=false;frame=ratio;focusPoint=null }
@@ -948,6 +965,7 @@ private fun CameraGlyph(kind: String, color: Color, modifier: Modifier = Modifie
             drawPath(path,color,style=Stroke(1.65f*w,cap=StrokeCap.Round,join=StrokeJoin.Round))
         }
         when(kind) {
+            "more" -> listOf(5f,12f,19f).forEach { drawCircle(color,1.8f*w,p(12f,it)) }
             "chevron" -> shape(7f to 10f,12f to 15f,17f to 10f)
             "close" -> {line(6f,6f,18f,18f);line(6f,18f,18f,6f)}
             "flash","flashoff","flashauto" -> {

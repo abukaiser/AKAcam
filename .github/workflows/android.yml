@@ -86,10 +86,28 @@ jobs:
             exit 1
           fi
           cp "$APK" "$RUNNER_TEMP/AKAcam-release.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" > "$RUNNER_TEMP/apk-badging.txt"
+          python3 - <<'PY'
+          import hashlib, os, pathlib, re
+          temp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          badging = (temp / "apk-badging.txt").read_text()
+          match = re.search(r"package: name='com\.abukaiser\.akacam' versionCode='([0-9]+)' versionName='([A-Za-z0-9._-]+)'", badging)
+          if not match:
+              raise SystemExit("Cannot determine APK version")
+          code, version = match.groups()
+          digest = hashlib.sha256((temp / "AKAcam-release.apk").read_bytes()).hexdigest()
+          readme = pathlib.Path("README.md").read_text()
+          section = re.search(r"^## v" + re.escape(version) + r"[^\n]*\n(.*?)(?=^## |\Z)", readme, re.M | re.S)
+          notes = section.group(1).strip() if section else "Signed AKAcam development update. See the README for changes."
+          marker = f"<!-- AKACAM_UPDATE code={code} version={version} sha256={digest} -->"
+          (temp / "release-notes.md").write_text(marker + "\n\n" + notes + "\n\nInstall over the previous permanently signed AKAcam build. Android requires your confirmation.\n")
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: AKAcam-release
-          path: ${{ runner.temp }}/AKAcam-release.apk
+          path: |
+            ${{ runner.temp }}/AKAcam-release.apk
+            ${{ runner.temp }}/release-notes.md
           if-no-files-found: error
   release:
     needs: sign
@@ -111,6 +129,7 @@ jobs:
           fi
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" AKAcam-release.apk --repo "$GITHUB_REPOSITORY"
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file release-notes.md
           else
-            gh release create "$TAG" AKAcam-release.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "AKAcam $TAG (signed)" --notes "Release-signed development preview. Back up your media and uninstall earlier debug-signed AKAcam builds once before installing this APK. Later updates must use the same signing key." --prerelease
+            gh release create "$TAG" AKAcam-release.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "AKAcam $TAG (signed)" --notes-file release-notes.md --prerelease
           fi
