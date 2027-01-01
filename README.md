@@ -1,4 +1,4 @@
-# AKAcam — cloud development preview (0.2.0)
+# AKAcam — cloud development preview (0.3.0)
 
 An original professional Android camera app by Abu Kaiser. This repository contains the development previews, not a complete production release.
 
@@ -30,6 +30,15 @@ An original professional Android camera app by Abu Kaiser. This repository conta
 - Manual sensor values are requests; actual settings and image quality must be confirmed on a real device. A rejected request disables capture until settings are changed or the session is reopened.
 - Debug APK updates may require uninstalling the earlier debug build if the runner signs with a different key. Uninstalling removes app settings/history; shared captures generally remain.
 
+## Milestone 3 — Creative camera (v0.3.0)
+
+- A dedicated MODES screen provides Portrait (Bokeh), Night, Beauty (Face Retouch) and HDR through CameraX OEM extensions. Each mode is enabled only on lenses that expose that extension; unavailable modes are marked N/A. The phone manufacturer's actual algorithms and quality vary.
+- Filters mode works independently of extensions: Original, Mono, Warm, Cool, Vivid, Fade, Sepia, Low-light lift and Soft tone; adjustable intensity from 0–100%.
+- Android 12+ attempts live color-filter preview on a compatible texture-backed view. Saved JPEG filtering is available on Android 10+. Native extensions do not support the color filters simultaneously.
+- Filtered output is a newly encoded JPEG, capped at 4096 pixels on the long edge to manage memory, with original orientation applied at decoding. Original-mode and OEM extension captures do not use the filter export path. Filtered exports do not preserve every original EXIF field.
+- Low-light lift and Soft tone are general color transformations, not computational night capture or facial retouching. Actual Night, Portrait and Beauty require OEM support.
+- Unit tests check interpolation/clamping of filter presets and export image dimensions.
+
 ## Full requested scope
 
 | User requirement | Current milestone |
@@ -39,10 +48,10 @@ An original professional Android camera app by Abu Kaiser. This repository conta
 | Built-in gallery | Basic capture history and playback source implemented |
 | Manual ISO and exposure | Pro mode: manual ISO and exposure time where supported; EV in regular camera |
 | Manual focus | Pro mode: manual lens focus distance where supported; tap autofocus in normal mode |
-| Photo filters | Pending |
-| Beauty mode | Pending |
-| Portrait mode | Pending; check supported camera extensions |
-| Night mode | Pending; check supported camera extensions |
+| Photo filters | Creative modes: local JPEG color filters with intensity |
+| Beauty mode | OEM Face Retouch where supported |
+| Portrait mode | OEM Bokeh where supported |
+| Night mode | OEM Night where supported |
 | Photo and video editing | Pending |
 | Watermark | Pending |
 | GPS tagging | Pending; explicit opt-in and runtime location permission |
@@ -64,4 +73,4 @@ Connect authorized repository access first. Inspect existing files/default branc
 
 ## Known limitations
 
-The first preview passed the GitHub Actions build and lint checks. The new Pro implementation must pass CI and physical-device tests. Camera capabilities and device-specific APIs require verification. The project uses a portrait UI and stores only the media URIs created by this app for its in-app gallery.
+The first two previews passed GitHub Actions build and lint checks. The creative update requires CI and physical-device testing. Camera capabilities and device-specific APIs require verification. The project uses a portrait UI and stores only the media URIs created by this app for its in-app gallery.

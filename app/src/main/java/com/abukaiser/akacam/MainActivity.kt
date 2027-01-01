@@ -28,6 +28,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -74,6 +76,7 @@ class MainActivity : ComponentActivity() {
     private var captureBusy by mutableStateOf(false)
     private var video by mutableStateOf(false)
     private var pro by mutableStateOf(false)
+    private var creative by mutableStateOf(false)
     private var restoreCamera by mutableStateOf(false)
     private var recordingActive by mutableStateOf(false)
     private var recording: Recording? = null
@@ -103,8 +106,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Lime, onPrimary = Background,
                 background = Background, surface = Surface, onSurface = Color.White)) {
-                LaunchedEffect(pro) {
-                    if (!pro && restoreCamera) {
+                LaunchedEffect(pro, creative) {
+                    if (!pro && !creative && restoreCamera) {
                         restoreCamera = false
                         connectCamera()
                     }
@@ -115,6 +118,12 @@ class MainActivity : ComponentActivity() {
                     restoreCamera = true
                     pro = false
                 }, onSaved = { uri, raw -> saveShot(uri, false, raw) })
+                else if (creative) CreativeCameraScreen(this@MainActivity, front, onBack = {
+                    video = false
+                    ready = false
+                    restoreCamera = true
+                    creative = false
+                }, onSaved = { uri -> saveShot(uri, false) })
                 else CameraScreen()
             }
         }
@@ -371,7 +380,7 @@ class MainActivity : ComponentActivity() {
                         steps = (exposureMax - exposureMin - 1).coerceAtLeast(0), modifier = Modifier.weight(1f))
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.Center) {
                 TextButton(enabled = !busy && ready, onClick = { setVideoMode(false) }) { Text("PHOTO", color = if (!video) Lime else Color.Gray) }
                 TextButton(enabled = !busy && ready, onClick = { setVideoMode(true) }) { Text("VIDEO", color = if (video) Lime else Color.Gray) }
                 TextButton(enabled = !busy && ready, onClick = {
@@ -380,6 +389,12 @@ class MainActivity : ComponentActivity() {
                     ready = false
                     pro = true
                 }) { Text("PRO") }
+                TextButton(enabled = !busy && ready, onClick = {
+                    if (torch) controller.enableTorch(false)
+                    controller.unbind()
+                    ready = false
+                    creative = true
+                }) { Text("MODES") }
                 if (video) TextButton(enabled = !busy, onClick = { audioPermission.launch(Manifest.permission.RECORD_AUDIO) }) {
                     Text(if (audioAllowed) "MIC ON" else "MIC OFF")
                 }
