@@ -43,9 +43,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val Accent = Color(0xFFB9F5D2)
-private val Dark = Color(0xFF0C0F11)
-private val Underlay = Color(0xFF171B1D)
+private val Accent = Color(0xFFE4C28A)
+private val Dark = Color(0xFF080808)
+private val Underlay = Color(0xFF181818)
 
 private data class PhotoEdits(
     val rotation:Int=0, val mirror:Boolean=false, val crop:CropRatio=CropRatio.ORIGINAL,

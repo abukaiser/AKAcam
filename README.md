@@ -1,4 +1,4 @@
-# AKAcam — cloud development preview (0.5.1)
+# AKAcam — cloud development preview (0.5.2)
 
 An original professional Android camera app by Abu Kaiser. This repository contains the development previews, not a complete production release.
 
@@ -110,3 +110,9 @@ The launcher now uses an adaptive icon with a white background and the original 
 - Photo: exposure, brightness, contrast, saturation, warmth, tint, highlights, shadows, sharpening and vignette, original/edited comparison, movable crop, filters, 90-degree rotation and mirror. Watermark position, size and opacity are adjustable. Export 2048/3072/4096-pixel maximum long edge and JPEG quality 85–100; never upscale. Original files are untouched. High-resolution export depends on device memory.
 - Video: trim, speed presets (0.5× to 2×), synchronized audio speed processing when audio is retained, mute, rotate and mirror, brightness/contrast/saturation, centered custom title, and source/HD/FHD/4K maximum output size (no upscaling). Playback previews trim, speed and mute; color, title, rotation, mirror and resolution are export effects. H.264/AAC MP4 only. No multi-track timeline, transitions, object removal or AI retouching.
 - Unit tests cover crop position and no-upscale export dimensions. Physical playback, audio synchronization, codec/export performance and editor layout on older devices must be checked on an Android phone.
+
+## v0.5.2 — refined capture interface
+
+- Original monochrome camera layout with a larger, correctly proportioned viewfinder, restrained gold highlights, compact line icons, a minimal mode rail and a dedicated shutter.
+- Settings overlay keeps quality, timer, microphone, night video, zoom and exposure available without permanently shrinking the preview. Flash and torch have separate top-bar controls.
+- Neutral dark theme and explicit foreground colors across capture and editor screens. Existing capture capabilities, Android 10 minimum and release signing are unchanged. Device-level visual and camera testing remains pending.

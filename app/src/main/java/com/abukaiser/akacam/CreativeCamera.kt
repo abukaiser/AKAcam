@@ -54,9 +54,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val Green = Color(0xFFB9F5D2)
-private val Dark = Color(0xFF0C0F11)
-private val Panel = Color(0xFF171B1D)
+private val Green = Color(0xFFE4C28A)
+private val Dark = Color(0xFF080808)
+private val Panel = Color(0xFF181818)
 
 private enum class CreativeMode(val label: String, val extension: Int?) {
     FILTERS("Filters", null),

@@ -38,11 +38,11 @@ import androidx.camera.view.LifecycleCameraController
 import androidx.camera.view.PreviewView
 import androidx.camera.view.video.AudioConfig
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -57,9 +57,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.viewinterop.AndroidView
@@ -69,9 +75,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val Lime = Color(0xFFB9F5D2)
-private val Surface = Color(0xFF151C20)
-private val Background = Color(0xFF080C0E)
+private val Lime = Color(0xFFE4C28A)
+private val Surface = Color(0xFF181818)
+private val Background = Color(0xFF080808)
 private data class Shot(val uri: Uri, val isVideo: Boolean, val isRaw: Boolean = false)
 
 class MainActivity : ComponentActivity() {
@@ -131,8 +137,12 @@ class MainActivity : ComponentActivity() {
         audioAllowed = granted(Manifest.permission.RECORD_AUDIO)
         if (cameraAllowed) connectCamera()
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme(primary = Lime, onPrimary = Background,
-                background = Background, surface = Surface, onSurface = Color.White)) {
+            MaterialTheme(colorScheme = darkColorScheme(primary = Color.White, onPrimary = Color.Black, secondary = Lime, onSecondary = Color.Black,
+                background = Background, onBackground = Color.White, surface = Surface, onSurface = Color.White,
+                surfaceVariant = Color(0xFF282828), onSurfaceVariant = Color(0xFFBDBDBD),
+                primaryContainer = Color(0xFF373737), onPrimaryContainer = Color.White,
+                secondaryContainer = Color(0xFF373737), onSecondaryContainer = Color.White,
+                outline = Color(0xFF666666), outlineVariant = Color(0xFF353535))) {
                 LaunchedEffect(pro, creative) {
                     if (!pro && !creative && restoreCamera) {
                         restoreCamera = false
@@ -478,19 +488,8 @@ class MainActivity : ComponentActivity() {
             else PhotoEditorScreen(this@MainActivity, editing.uri, onBack = { editor = null }, onSaved = onSaved)
             return
         }
-        Column(Modifier.fillMaxSize().background(Background).systemBarsPadding().padding(horizontal=10.dp,vertical=6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween) {
-                Image(painter = painterResource(R.mipmap.akacam_logo), contentDescription = "AKAcam logo",
-                    modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)))
-                Spacer(Modifier.width(8.dp))
-                Text("AKA", color = Lime, fontWeight = FontWeight.Black, style = MaterialTheme.typography.headlineSmall)
-                Text("cam", color = Color.White, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-                Text(if (gallery) "GALLERY" else if (recordingActive) "● REC" else "CAMERA",
-                    color = if (recordingActive) Color.Red else Color.LightGray)
-            }
+        Column(Modifier.fillMaxSize().background(Background).systemBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(2.dp)) {
             if (gallery) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = { if (selected != null) selected = null else gallery = false }) { Text("Back") }
@@ -548,25 +547,34 @@ class MainActivity : ComponentActivity() {
                 openNight = night
                 creative = true
             }
-            // Compact tool strip. The full set of controls lives in the adjustable panel below.
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
+            BackHandler(controlsOpen) { controlsOpen = false }
+            Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                ControlTile(if (video) videoQualityLabel(videoQuality) else if (maximumPhoto) "MAX PHOTO" else "PHOTO",
-                    enabled = canChange, selected = true, modifier = Modifier.weight(1f)) { controlsOpen = !controlsOpen }
-                ControlTile(if (torch) "LIGHT ON" else "LIGHT", selected = torch,
-                    enabled = hasFlash && !captureBusy && !nightVideo, modifier = Modifier.weight(1f)) {
-                    controller.enableTorch(!torch)
+                Row(Modifier.clip(RoundedCornerShape(6.dp)).clickable(enabled=canChange) { controlsOpen = !controlsOpen }
+                    .padding(horizontal=8.dp, vertical=10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (video) videoQualityLabel(videoQuality) else if (maximumPhoto) "MAX" else "STD",
+                        fontSize=13.sp, fontWeight=FontWeight.SemiBold, color=Color.White)
+                    Spacer(Modifier.width(5.dp))
+                    CameraGlyph("chevron", Color.LightGray, Modifier.size(14.dp))
                 }
-                ControlTile(if (grid) "GRID ON" else "GRID", selected = grid,
-                    modifier = Modifier.weight(1f)) { grid = !grid }
-                ControlTile(if (controlsOpen) "CLOSE" else "TOOLS", selected = controlsOpen,
-                    modifier = Modifier.weight(1f)) { controlsOpen = !controlsOpen }
+                Spacer(Modifier.weight(1f))
+                if (!video) CameraAction("flash", "Flash: " + when(flash) {
+                    ImageCapture.FLASH_MODE_ON -> "on"; ImageCapture.FLASH_MODE_AUTO -> "auto"; else -> "off"
+                }, selected=flash != ImageCapture.FLASH_MODE_OFF, enabled=hasFlash && canChange) {
+                    flash = when(flash) {
+                        ImageCapture.FLASH_MODE_OFF -> ImageCapture.FLASH_MODE_ON
+                        ImageCapture.FLASH_MODE_ON -> ImageCapture.FLASH_MODE_AUTO
+                        else -> ImageCapture.FLASH_MODE_OFF
+                    }
+                    controller.imageCaptureFlashMode = flash
+                }
+                CameraAction("torch", "Torch", selected=torch, enabled=hasFlash && !captureBusy && !nightVideo) { controller.enableTorch(!torch) }
+                CameraAction("grid", "Grid lines", selected=grid) { grid = !grid }
+                CameraAction(if(controlsOpen) "close" else "tools", "Camera settings", selected=controlsOpen, enabled=canChange || controlsOpen) { controlsOpen = !controlsOpen }
             }
-            Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Color.Black),
-                contentAlignment = Alignment.Center) {
+            Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black), contentAlignment = Alignment.Center) {
                 if (cameraAllowed) {
-                    Box(Modifier.aspectRatio(if (video) 9f/16f else 3f/4f, matchHeightConstraintsFirst = true)
-                        .align(Alignment.Center)) {
+                    Box(Modifier.aspectRatio(if(video) 9f/16f else 3f/4f).align(Alignment.Center)) {
                         AndroidView(factory = { context ->
                             PreviewView(context).apply {
                                 implementationMode = PreviewView.ImplementationMode.COMPATIBLE
@@ -584,134 +592,181 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }, modifier = Modifier.fillMaxSize())
-                        if (grid) Canvas(Modifier.fillMaxSize()) {
-                            for (i in 1..2) {
-                                val x = size.width * i / 3; val y = size.height * i / 3
-                                drawLine(Color.White.copy(alpha = .42f), Offset(x,0f), Offset(x,size.height),1f)
-                                drawLine(Color.White.copy(alpha = .42f), Offset(0f,y), Offset(size.width,y),1f)
+                        if(grid) Canvas(Modifier.fillMaxSize()) {
+                            for(i in 1..2) {
+                                val x=size.width*i/3; val y=size.height*i/3
+                                drawLine(Color.White.copy(alpha=.45f),Offset(x,0f),Offset(x,size.height),1f)
+                                drawLine(Color.White.copy(alpha=.45f),Offset(0f,y),Offset(size.width,y),1f)
                             }
                         }
-                    }
-                    Row(Modifier.align(Alignment.TopStart).padding(10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ControlTile(if (front) "FRONT" else "REAR", enabled = false) {}
-                        if (nightVideo) ControlTile(if (lowLightWorking) "LOW LIGHT" else "EV ASSIST", selected = true, enabled = false) {}
-                    }
-                    if (count > 0) Text(count.toString(), style = MaterialTheme.typography.displayLarge, color = Lime)
-                    if (recordingActive) Text(String.format(Locale.US,"● %02d:%02d",videoSeconds/60,videoSeconds%60),
-                        color = Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(10.dp)
-                            .background(Color(0xFFC82C3E),RoundedCornerShape(10.dp)).padding(horizontal=11.dp,vertical=6.dp))
-                    if (ready && maxZoom > minZoom) Row(
-                        Modifier.align(Alignment.BottomCenter).padding(bottom=12.dp)
-                            .clip(RoundedCornerShape(24.dp)).background(Color.Black.copy(alpha=.75f)).padding(5.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        listOf(0.5f,1f,2f,3f,5f).filter { it >= minZoom && it <= maxZoom }.forEach { factor ->
-                            ControlTile(String.format(Locale.US,"%.1f×", factor), selected = kotlin.math.abs(zoom-factor)<.08f,
-                                enabled = ready && !captureBusy) { controller.setZoomRatio(factor) }
+                        if(nightVideo) Text(if(lowLightWorking) "LOW LIGHT" else "EV ASSIST",
+                            color=Lime, fontSize=11.sp, modifier=Modifier.align(Alignment.TopStart).padding(12.dp)
+                                .background(Color.Black.copy(alpha=.65f), RoundedCornerShape(4.dp)).padding(6.dp))
+                        if(count > 0) Text(count.toString(), style=MaterialTheme.typography.displayLarge, color=Color.White,
+                            modifier=Modifier.align(Alignment.Center))
+                        if(recordingActive) Row(Modifier.align(Alignment.TopCenter).padding(10.dp)
+                            .background(Color(0xFFB91C30),RoundedCornerShape(5.dp)).padding(horizontal=10.dp,vertical=5.dp),
+                            verticalAlignment=Alignment.CenterVertically) {
+                            Box(Modifier.size(7.dp).background(Color.White,CircleShape))
+                            Spacer(Modifier.width(6.dp))
+                            Text(String.format(Locale.US,"%02d:%02d",videoSeconds/60,videoSeconds%60),color=Color.White,fontSize=12.sp)
+                        }
+                        if(ready && maxZoom > minZoom && !controlsOpen) Row(
+                            Modifier.align(Alignment.BottomCenter).padding(bottom=12.dp)
+                                .background(Color.Black.copy(alpha=.68f),RoundedCornerShape(28.dp)).padding(horizontal=4.dp,vertical=2.dp),
+                            verticalAlignment=Alignment.CenterVertically) {
+                            listOf(.5f,1f,2f,3f,5f).filter { it>=minZoom && it<=maxZoom }.forEach { factor ->
+                                val active=kotlin.math.abs(zoom-factor)<.08f
+                                Box(Modifier.size(40.dp).clip(CircleShape)
+                                    .background(if(active) Color.White.copy(alpha=.17f) else Color.Transparent)
+                                    .clickable(enabled=ready && !captureBusy) { controller.setZoomRatio(factor) },
+                                    contentAlignment=Alignment.Center) {
+                                    Text(String.format(Locale.US,if(factor%1f==0f) "%.0f×" else "%.1f×",factor),
+                                        color=if(active) Lime else Color.White, fontSize=12.sp, fontWeight=if(active) FontWeight.SemiBold else FontWeight.Normal)
+                                }
+                            }
                         }
                     }
                 } else Button(onClick = { cameraPermission.launch(Manifest.permission.CAMERA) }) { Text("Enable camera") }
-            }
-            if (controlsOpen) Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Surface).padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                if (video) {
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        (listOf(Quality.HIGHEST) + availableVideoQualities).distinct().forEach { quality ->
-                            FilterChip(selected = videoQuality == quality, enabled = canChange && !nightVideo,
-                                onClick = { changeVideoQuality(quality) }, label = { Text(videoQualityLabel(quality)) })
-                        }
+                if(controlsOpen) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .clip(RoundedCornerShape(topStart=14.dp,topEnd=14.dp)).background(Color(0xF2161616))
+                    .heightIn(max=272.dp).verticalScroll(rememberScrollState()).padding(horizontal=16.dp,vertical=8.dp),
+                    verticalArrangement=Arrangement.spacedBy(2.dp)) {
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                        Text("Camera settings",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Medium,modifier=Modifier.weight(1f))
+                        CameraAction("close","Close settings") { controlsOpen=false }
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (nightVideo) "Night video on" else "Night video", modifier = Modifier.weight(1f))
-                        Switch(checked = nightVideo, onCheckedChange = { toggleNightVideoMode(it) },
-                            enabled = canChange && (nativeLowLight || exposureMax > exposureMin))
-                        TextButton(enabled = canChange, onClick = { audioPermission.launch(Manifest.permission.RECORD_AUDIO) }) {
-                            Text(if (audioAllowed) "MIC ON" else "MIC OFF")
-                        }
-                    }
-                } else {
-                    Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(selected = maximumPhoto, enabled = canChange, onClick = { changePhotoQuality(true) }, label = { Text("MAX") })
-                        FilterChip(selected = !maximumPhoto, enabled = canChange, onClick = { changePhotoQuality(false) }, label = { Text("STANDARD") })
-                        TextButton(enabled = hasFlash && canChange, onClick = {
-                            flash = when (flash) {
-                                ImageCapture.FLASH_MODE_OFF -> ImageCapture.FLASH_MODE_ON
-                                ImageCapture.FLASH_MODE_ON -> ImageCapture.FLASH_MODE_AUTO
-                                else -> ImageCapture.FLASH_MODE_OFF
+                    HorizontalDivider(color=Color(0xFF373737))
+                    if(video) {
+                        Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                            (listOf(Quality.HIGHEST)+availableVideoQualities).distinct().forEach { quality ->
+                                CameraChoice(videoQualityLabel(quality), videoQuality==quality,canChange && !nightVideo) { changeVideoQuality(quality) }
                             }
-                            controller.imageCaptureFlashMode = flash
-                        }) { Text(when (flash) { ImageCapture.FLASH_MODE_ON -> "Flash on"; ImageCapture.FLASH_MODE_AUTO -> "Auto"; else -> "Flash off" }) }
-                        TextButton(enabled = canChange, onClick = { timer = when (timer) { 0 -> 3; 3 -> 10; else -> 0 } }) {
-                            Text(if (timer == 0) "Timer" else "${timer}s")
+                        }
+                        Row(verticalAlignment=Alignment.CenterVertically) {
+                            Text("Low-light video",color=Color.White,fontSize=13.sp,modifier=Modifier.weight(1f))
+                            Switch(checked=nightVideo,onCheckedChange={toggleNightVideoMode(it)},enabled=canChange && (nativeLowLight || exposureMax>exposureMin))
+                            TextButton(enabled=canChange,onClick={audioPermission.launch(Manifest.permission.RECORD_AUDIO)}) { Text(if(audioAllowed) "Mic on" else "Mic off",fontSize=12.sp) }
+                        }
+                    } else {
+                        Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                            CameraChoice("Max resolution",maximumPhoto,canChange) { changePhotoQuality(true) }
+                            CameraChoice("Standard",!maximumPhoto,canChange) { changePhotoQuality(false) }
+                            CameraChoice(if(timer==0) "Timer off" else "Timer "+timer+"s",timer>0,canChange) { timer=when(timer){0->3;3->10;else->0} }
                         }
                     }
-                }
-                Row(verticalAlignment=Alignment.CenterVertically) {
-                    Text(String.format(Locale.US,"%.1f×",zoom), modifier=Modifier.width(48.dp), color=Lime)
-                    Slider(value=zoom.coerceIn(minZoom,maxZoom.coerceAtLeast(minZoom+.01f)), onValueChange={ if(ready) controller.setZoomRatio(it) },
-                        valueRange=minZoom..maxZoom.coerceAtLeast(minZoom+.01f),enabled=ready && maxZoom>minZoom,modifier=Modifier.weight(1f))
-                }
-                if (exposureMax > exposureMin) Row(verticalAlignment=Alignment.CenterVertically) {
-                    Text("EV $exposure", modifier=Modifier.width(48.dp))
-                    Slider(value=exposure.toFloat().coerceIn(exposureMin.toFloat(),exposureMax.toFloat()), onValueChange={
-                        exposure=it.toInt(); controller.cameraControl?.setExposureCompensationIndex(exposure)
-                    },valueRange=exposureMin.toFloat()..exposureMax.toFloat(),enabled=canChange && !nightVideo,modifier=Modifier.weight(1f))
+                    Row(verticalAlignment=Alignment.CenterVertically) {
+                        Text(String.format(Locale.US,"%.1f×",zoom),modifier=Modifier.width(59.dp),color=Color.White,fontSize=13.sp)
+                        Slider(value=zoom.coerceIn(minZoom,maxZoom.coerceAtLeast(minZoom+.01f)),onValueChange={if(ready)controller.setZoomRatio(it)},
+                            valueRange=minZoom..maxZoom.coerceAtLeast(minZoom+.01f),enabled=ready && maxZoom>minZoom,modifier=Modifier.weight(1f).height(40.dp))
+                    }
+                    if(exposureMax>exposureMin) Row(verticalAlignment=Alignment.CenterVertically) {
+                        Text("EV "+exposure,modifier=Modifier.width(59.dp),color=Color.White,fontSize=13.sp)
+                        Slider(value=exposure.toFloat().coerceIn(exposureMin.toFloat(),exposureMax.toFloat()),onValueChange={
+                            exposure=it.toInt();controller.cameraControl?.setExposureCompensationIndex(exposure)
+                        },valueRange=exposureMin.toFloat()..exposureMax.toFloat(),enabled=canChange && !nightVideo,modifier=Modifier.weight(1f).height(40.dp))
+                    }
                 }
             }
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Surface).padding(4.dp),
-                horizontalArrangement=Arrangement.spacedBy(3.dp),verticalAlignment=Alignment.CenterVertically) {
-                ControlTile("PHOTO",selected=!video,enabled=canChange,modifier=Modifier.weight(1f)) { setVideoMode(false) }
-                ControlTile("VIDEO",selected=video,enabled=canChange,modifier=Modifier.weight(1f)) { setVideoMode(true) }
-                ControlTile("NIGHT",enabled=canChange,modifier=Modifier.weight(1f)) { openCreative(true) }
-                ControlTile("PRO",enabled=canChange,modifier=Modifier.weight(1f)) {
-                    if (nightVideo) toggleNightVideoMode(false)
+            Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically) {
+                CameraMode("Photo",!video,canChange,Modifier.weight(1f)) { controlsOpen=false; setVideoMode(false) }
+                CameraMode("Video",video,canChange,Modifier.weight(1f)) { controlsOpen=false; setVideoMode(true) }
+                CameraMode("Night",false,canChange,Modifier.weight(1f)) { controlsOpen=false; openCreative(true) }
+                CameraMode("Pro",false,canChange,Modifier.weight(1f)) {
+                    controlsOpen=false
+                    if(nightVideo) toggleNightVideoMode(false)
                     if(torch) controller.enableTorch(false)
-                    controller.unbind(); ready=false; pro=true
+                    controller.unbind();ready=false;pro=true
                 }
-                ControlTile("MODES",enabled=canChange,modifier=Modifier.weight(1f)) { openCreative(false) }
+                CameraMode("Modes",false,canChange,Modifier.weight(1f)) { controlsOpen=false; openCreative(false) }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.SpaceEvenly, verticalAlignment=Alignment.CenterVertically) {
-                val last = shots.firstOrNull()
-                Box(Modifier.size(64.dp).clip(RoundedCornerShape(18.dp)).background(Surface).semantics { contentDescription = "Open gallery" }.clickable(enabled=!busy) { gallery=true },
-                    contentAlignment=Alignment.Center) {
-                    if (last != null && !last.isRaw) AndroidView(factory={ context ->
-                        ImageView(context).apply { scaleType=ImageView.ScaleType.CENTER_CROP }
-                    },update={ view -> runCatching { view.setImageBitmap(contentResolver.loadThumbnail(last.uri,android.util.Size(160,160),null)) }
-                        .onFailure { view.setImageDrawable(null) } },modifier=Modifier.fillMaxSize())
-                    else Text("Gallery",style=MaterialTheme.typography.labelSmall)
+            Row(Modifier.fillMaxWidth().padding(horizontal=24.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically) {
+                val last=shots.firstOrNull()
+                Box(Modifier.weight(1f),contentAlignment=Alignment.Center) {
+                    Box(Modifier.size(49.dp).clip(RoundedCornerShape(9.dp)).background(Surface)
+                        .border(1.dp,Color(0xFF555555),RoundedCornerShape(9.dp)).semantics { contentDescription="Open gallery" }
+                        .clickable(enabled=!busy) { controlsOpen=false;gallery=true }, contentAlignment=Alignment.Center) {
+                        if(last != null && !last.isRaw) AndroidView(factory={ context ->
+                            ImageView(context).apply { scaleType=ImageView.ScaleType.CENTER_CROP }
+                        },update={view->runCatching { view.setImageBitmap(contentResolver.loadThumbnail(last.uri,android.util.Size(160,160),null)) }
+                            .onFailure { view.setImageDrawable(null) }},modifier=Modifier.fillMaxSize())
+                        else CameraGlyph("gallery",Color.White,Modifier.size(22.dp))
+                    }
                 }
                 val shutterEnabled=ready && (recordingActive || (!captureBusy && count==0 && !nightRequestPending))
-                Box(Modifier.size(82.dp).border(2.dp,if(shutterEnabled) Lime else Color.Gray,CircleShape).padding(7.dp)
-                    .clip(CircleShape).background(if(video) Color(0xFFFF5364) else Color.White)
-                    .semantics { contentDescription = if (recordingActive) "Stop recording" else if (video) "Record video" else "Take photo" }
-                    .clickable(enabled=shutterEnabled) { if(video) toggleRecording() else if(timer>0) count=timer else takePhoto() },
+                Box(Modifier.size(76.dp).border(2.dp,if(shutterEnabled) Color.White else Color.Gray,CircleShape)
+                    .clip(CircleShape).semantics { contentDescription=if(recordingActive) "Stop recording" else if(video) "Record video" else "Take photo" }
+                    .clickable(enabled=shutterEnabled){ controlsOpen=false; if(video) toggleRecording() else if(timer>0)count=timer else takePhoto() },
                     contentAlignment=Alignment.Center) {
-                    if(recordingActive) Box(Modifier.size(26.dp).background(Color.White,RoundedCornerShape(7.dp)))
-                    else if(captureBusy) CircularProgressIndicator(modifier=Modifier.size(27.dp),color=Background)
+                    Box(Modifier.size(if(recordingActive) 30.dp else if(video) 58.dp else 64.dp)
+                        .background(if(video) Color(0xFFE73E43) else Color.White,if(recordingActive) RoundedCornerShape(6.dp) else CircleShape))
+                    if(captureBusy) CircularProgressIndicator(modifier=Modifier.size(26.dp),color=Color.Black)
                 }
-                Box(Modifier.size(64.dp).clip(RoundedCornerShape(18.dp)).background(Surface).semantics { contentDescription = "Switch camera" }.clickable(enabled=canChange) { switchCamera() },
-                    contentAlignment=Alignment.Center) {
-                    Column(horizontalAlignment=Alignment.CenterHorizontally) {
-                        Text("↺",style=MaterialTheme.typography.headlineSmall,color=Lime)
-                        Text("Flip",style=MaterialTheme.typography.labelSmall)
-                    }
+                Box(Modifier.weight(1f),contentAlignment=Alignment.Center) {
+                    CameraAction("flip","Switch camera",enabled=canChange) { switchCamera() }
                 }
             }
-            Text(message,color=Color.LightGray,style=MaterialTheme.typography.labelSmall,maxLines=2)
+            Text(message.trim(),color=Color(0xFFB0B0B0),fontSize=11.sp,maxLines=1,overflow=TextOverflow.Ellipsis,
+                modifier=Modifier.fillMaxWidth().height(21.dp).padding(horizontal=14.dp))
+
         }
     }
 }
 
 @Composable
-private fun ControlTile(label: String, selected: Boolean = false, enabled: Boolean = true,
-                        modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Box(modifier.clip(RoundedCornerShape(12.dp))
-        .background(if (selected) Lime else Surface)
-        .clickable(enabled = enabled, onClick = onClick)
-        .heightIn(min = 40.dp).padding(horizontal = 5.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center) {
-        Text(label, style = MaterialTheme.typography.labelSmall,
-            fontWeight = if(selected) FontWeight.Bold else FontWeight.Medium,
-            color = if(selected) Background else if(enabled) Color.White else Color.LightGray,
-            maxLines = 1)
+private fun CameraAction(kind: String, description: String, selected: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+    Box(Modifier.size(44.dp).clip(CircleShape).semantics { contentDescription=description }
+        .clickable(enabled=enabled,onClick=onClick),contentAlignment=Alignment.Center) {
+        CameraGlyph(kind, if(!enabled) Color(0xFF686868) else if(selected) Lime else Color.White)
+    }
+}
+
+@Composable
+private fun CameraMode(label: String, selected: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Column(modifier.height(43.dp).clickable(enabled=enabled,onClick=onClick),horizontalAlignment=Alignment.CenterHorizontally,
+        verticalArrangement=Arrangement.Center) {
+        Text(label.uppercase(Locale.US),color=if(selected) Lime else if(enabled) Color(0xFFCCCCCC) else Color(0xFF777777),
+            fontSize=11.sp,fontWeight=if(selected) FontWeight.SemiBold else FontWeight.Normal,maxLines=1)
+        Spacer(Modifier.height(5.dp))
+        Box(Modifier.width(15.dp).height(2.dp).background(if(selected) Lime else Color.Transparent,RoundedCornerShape(1.dp)))
+    }
+}
+
+@Composable
+private fun CameraChoice(label: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    Box(Modifier.heightIn(min=44.dp).clip(RoundedCornerShape(5.dp)).clickable(enabled=enabled,onClick=onClick)
+        .padding(horizontal=8.dp),contentAlignment=Alignment.Center) {
+        Text(label, fontSize=12.sp, color=if(!enabled) Color.Gray else if(selected) Lime else Color.White,
+            fontWeight=if(selected) FontWeight.SemiBold else FontWeight.Normal)
+    }
+}
+
+@Composable
+private fun CameraGlyph(kind: String, color: Color, modifier: Modifier = Modifier.size(23.dp)) {
+    Canvas(modifier) {
+        val w=size.width/24f
+        fun p(x:Float,y:Float)=Offset(x*w,y*w)
+        fun line(x:Float,y:Float,a:Float,b:Float)=drawLine(color,p(x,y),p(a,b),1.65f*w,StrokeCap.Round)
+        fun shape(vararg points: Pair<Float,Float>, closed:Boolean=false) {
+            val path=Path()
+            points.forEachIndexed{i,point->if(i==0) path.moveTo(point.first*w,point.second*w) else path.lineTo(point.first*w,point.second*w)}
+            if(closed) path.close()
+            drawPath(path,color,style=Stroke(1.65f*w,cap=StrokeCap.Round,join=StrokeJoin.Round))
+        }
+        when(kind) {
+            "chevron" -> shape(7f to 10f,12f to 15f,17f to 10f)
+            "close" -> {line(6f,6f,18f,18f);line(6f,18f,18f,6f)}
+            "flash" -> shape(13f to 2f,5f to 13f,11f to 13f,10f to 22f,19f to 10f,13f to 10f,closed=true)
+            "torch" -> {shape(7f to 5f,17f to 5f,17f to 9f,14f to 13f,14f to 21f,10f to 21f,10f to 13f,7f to 9f,closed=true);line(7f,9f,17f,9f)}
+            "grid" -> {shape(3f to 3f,21f to 3f,21f to 21f,3f to 21f,closed=true);line(9f,3f,9f,21f);line(15f,3f,15f,21f);line(3f,9f,21f,9f);line(3f,15f,21f,15f)}
+            "tools" -> {line(3f,6f,21f,6f);line(3f,12f,21f,12f);line(3f,18f,21f,18f);listOf(8f to 6f,16f to 12f,10f to 18f).forEach { drawCircle(Color(0xFF080808),2.5f*w,p(it.first,it.second));drawCircle(color,2.5f*w,p(it.first,it.second),style=Stroke(1.5f*w)) }}
+            "gallery" -> {shape(3f to 4f,21f to 4f,21f to 20f,3f to 20f,closed=true);drawCircle(color,1.7f*w,p(8f,9f));shape(3f to 17f,9f to 12f,13f to 16f,17f to 11f,21f to 15f)}
+            "flip" -> {
+                drawArc(color,205f,155f,false,topLeft=p(3f,3f),size=Size(18f*w,18f*w),style=Stroke(1.7f*w,cap=StrokeCap.Round))
+                drawArc(color,25f,155f,false,topLeft=p(3f,3f),size=Size(18f*w,18f*w),style=Stroke(1.7f*w,cap=StrokeCap.Round))
+                shape(17f to 8f,21f to 12f,22f to 6f)
+                shape(7f to 16f,3f to 12f,2f to 18f)
+            }
+        }
     }
 }
