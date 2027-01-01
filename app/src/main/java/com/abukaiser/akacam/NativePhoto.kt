@@ -54,7 +54,7 @@ internal fun inspectPhotoCapabilities(info: CameraInfo): PhotoCapabilities {
     val candidates = listOfNotNull(high?.let { it to false }, maxSize?.let { it to true }).sortedByDescending { it.first.pixels() }
     val largest = candidates.firstOrNull()?.first
     val native = candidates.firstNotNullOfOrNull { (jpeg, maximum) ->
-        val preview = previewSize(if(maximum) maxMap else standardMap)
+        val preview = previewSize(standardMap)
         // Use a genuine 4:3 high-res output for the 4:3 capture mode, not a software upscale.
         if (jpeg.pixels() < 20_000_000L || abs(jpeg.width.toFloat()/jpeg.height - 4f/3f) > .06f || preview == null) null
         else NativePhotoMode(camera.cameraId, jpeg, preview, maximum,
@@ -128,8 +128,8 @@ internal suspend fun captureNativeJpeg(context: Context, mode: NativePhotoMode, 
                         device=camera
                         try {
                             val outputs = listOf(OutputConfiguration(preview.surface), OutputConfiguration(jpeg.surface))
-                            if(mode.maximumSensor && Build.VERSION.SDK_INT>=31) outputs.forEach {
-                                it.addSensorPixelModeUsed(CameraMetadata.SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION)
+                            if(mode.maximumSensor && Build.VERSION.SDK_INT>=31) {
+                                outputs[1].addSensorPixelModeUsed(CameraMetadata.SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION)
                             }
                             val config = SessionConfiguration(SessionConfiguration.SESSION_REGULAR,outputs,
                                 ContextCompat.getMainExecutor(context),object: CameraCaptureSession.StateCallback() {
@@ -137,8 +137,8 @@ internal suspend fun captureNativeJpeg(context: Context, mode: NativePhotoMode, 
                                     if(closed || !continuation.isActive) { active.close(); return }
                                     session=active
                                     try {
-                                        fun CaptureRequest.Builder.configure() {
-                                            if(mode.maximumSensor && Build.VERSION.SDK_INT>=31)
+                                        fun CaptureRequest.Builder.configure(maximum: Boolean) {
+                                            if(maximum && Build.VERSION.SDK_INT>=31)
                                                 set(CaptureRequest.SENSOR_PIXEL_MODE,CameraMetadata.SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION)
                                             set(CaptureRequest.CONTROL_MODE,CameraMetadata.CONTROL_MODE_AUTO)
                                             set(CaptureRequest.CONTROL_AE_MODE,CameraMetadata.CONTROL_AE_MODE_ON)
@@ -146,7 +146,7 @@ internal suspend fun captureNativeJpeg(context: Context, mode: NativePhotoMode, 
                                                 set(CaptureRequest.CONTROL_AF_MODE,CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
                                         }
                                         val still = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
-                                            addTarget(jpeg.surface); configure()
+                                            addTarget(jpeg.surface); configure(mode.maximumSensor)
                                             set(CaptureRequest.JPEG_QUALITY, 98.toByte())
                                             set(CaptureRequest.JPEG_ORIENTATION, jpegOrientation(mode.sensorOrientation,mode.front,rotation))
                                         }.build()
@@ -164,7 +164,7 @@ internal suspend fun captureNativeJpeg(context: Context, mode: NativePhotoMode, 
                                             } catch(t: Exception) { fail(t) }
                                         }
                                         val metering = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
-                                            addTarget(preview.surface); configure()
+                                            addTarget(preview.surface); configure(false)
                                         }.build()
                                         var frames=0
                                         active.setRepeatingRequest(metering,object: CameraCaptureSession.CaptureCallback() {
