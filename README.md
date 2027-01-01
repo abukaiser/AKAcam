@@ -1,4 +1,4 @@
-# AKAcam — cloud development preview (0.7.0)
+# AKAcam — cloud development preview (0.7.1)
 
 An original professional Android camera app by Abu Kaiser. This repository contains the development previews, not a complete production release.
 
@@ -132,3 +132,7 @@ The launcher now uses an adaptive icon with a white background and the original 
 - Tripod requests a lower ISO/longer shutter from the first metered JPEG's EXIF only on manual-sensor capable cameras, with bounded 0.5 s target; falls back to automatic exposure otherwise. Night Pro opens existing manual controls with night-oriented starting ISO/shutter values, not guaranteed hardware settings. Device testing is required.
 - Resolution settings include copyable diagnostics for publicly available camera IDs: regular/slow/high-resolution JPEG options, maximum sensor pixel map, request flags, physical ID metadata and eligible native capture mode. Same-facing alternate public camera IDs may offer genuine sensor output with an explicitly labeled alternate lens; field of view may differ from the live preview. A sensor pixel array by itself does not prove high-resolution JPEG access. No private-camera bypass or artificial 50 MP enlargement.
 - Android 10 minimum, signed updates and existing application ID unchanged.
+
+## v0.7.1 — one saved night photo per shutter press
+
+Night Stack, Ultra and Tripod now keep all source JPEGs in temporary storage during processing and publish only the processed image. If processing fails after a successful capture, the app publishes one unprocessed fallback JPEG instead. Successfully captured partial bursts remain usable. Temporary files are removed after processing. Existing gallery entries remain untouched; Android 10 minimum and release signing are unchanged.

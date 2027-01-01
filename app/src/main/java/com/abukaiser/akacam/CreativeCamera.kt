@@ -246,27 +246,36 @@ internal fun CreativeCameraScreen(activity: ComponentActivity, initialFront: Boo
             if(bound==null) {busy=false;return}
             scope.launch {
                 var frames: List<NightFrame> = emptyList()
-                var originalSaved=false
                 try {
                     // Low-light boost is a preview aid; disable before bracketed/manual still capture.
                     if(boost && Build.VERSION.SDK_INT>=35) {
                         val future=bound.cameraControl.enableLowLightBoostAsync(false)
-                        runCatching { withContext(Dispatchers.IO){future.get(3,java.util.concurrent.TimeUnit.SECONDS)} }
+                        try { withContext(Dispatchers.IO){future.get(3,java.util.concurrent.TimeUnit.SECONDS)} }
+                        catch(e:CancellationException){throw e}catch(_:Exception){}
                         boost=false
                     }
                     val count=when(selectedMode){CreativeMode.NIGHT_TRIPOD->6;CreativeMode.NIGHT_ULTRA->5;else->3}
-                    frames=shootNightBurst(activity,image,bound,count,selectedMode==CreativeMode.NIGHT_TRIPOD,{status=it}) { first ->
-                        val original=withContext(Dispatchers.IO){preserveNightOriginal(activity,first,name)}
-                        onSaved(original);originalSaved=true
-                    }
+                    frames=shootNightBurst(activity,image,bound,count,selectedMode==CreativeMode.NIGHT_TRIPOD,{status=it})
                     status="Aligning and reducing noise…"
-                    val result=withContext(Dispatchers.IO){processNightBurst(activity,frames,name)}
-                    onSaved(result.uri)
-                    status="Night saved · "+result.used+"/"+result.total+" frames · "+result.width+" × "+result.height
+                    // Publish only one JPEG. Keep the unprocessed frame in temporary
+                    // storage until fusion succeeds; publish it only as a fallback.
+                    val result=try {
+                        withContext(Dispatchers.IO){processNightBurst(activity,frames,name)}
+                    } catch(e:CancellationException){throw e}
+                    catch(_:OutOfMemoryError){null}
+                    catch(_:Exception){null}
+                    if(result!=null) {
+                        onSaved(result.uri)
+                        status="Night saved · "+result.used+"/"+result.total+" frames · "+result.width+" × "+result.height
+                    } else {
+                        val fallback=withContext(Dispatchers.IO){preserveNightOriginal(activity,frames.first().file,name)}
+                        onSaved(fallback)
+                        status="Original saved · night processing unavailable"
+                    }
                 } catch(e:TimeoutCancellationException) { status="Night capture timed out · try again" }
                 catch(e:CancellationException) {throw e}
-                catch(e:OutOfMemoryError) {status="Memory limit reached · original retained if saved"}
-                catch(e:Exception) {status=if(originalSaved) "Night processing failed · original retained" else "Night capture failed: "+(e.localizedMessage ?: "unknown error")}
+                catch(e:OutOfMemoryError) {status="Memory limit reached · try Night Stack"}
+                catch(e:Exception) {status="Night capture failed: "+(e.localizedMessage ?: "unknown error")}
                 finally {frames.forEach {it.file.delete()};busy=false}
             }
             return
@@ -378,7 +387,7 @@ internal fun CreativeCameraScreen(activity: ComponentActivity, initialFront: Boo
             } else Text(when(mode) {
                 CreativeMode.PORTRAIT -> "Device-controlled background blur"
                 CreativeMode.NIGHT -> "Native Night processing · hold the phone steady"
-                CreativeMode.NIGHT_ASSIST -> "3-frame handheld stack · original preserved"
+                CreativeMode.NIGHT_ASSIST -> "3-frame handheld stack · one final photo"
                 CreativeMode.NIGHT_ULTRA -> "5-frame low-light stack + highlight bracket · hold steady"
                 CreativeMode.NIGHT_TRIPOD -> "6-frame stack · longer exposure if manual sensor is supported · use a tripod"
                 CreativeMode.BEAUTY -> "Device-controlled face retouching"

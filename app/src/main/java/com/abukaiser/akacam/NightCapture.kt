@@ -71,7 +71,7 @@ private suspend fun tripodExposure(camera: Camera, metered: File): Boolean {
 
 @OptIn(ExperimentalCamera2Interop::class)
 internal suspend fun shootNightBurst(activity: ComponentActivity,image: ImageCapture,camera: Camera,
-    count:Int,tripod:Boolean, status:(String)->Unit, onOriginal:suspend (File)->Unit): List<NightFrame> {
+    count:Int,tripod:Boolean, status:(String)->Unit): List<NightFrame> {
     val frames=mutableListOf<NightFrame>()
     val exposure=camera.cameraInfo.exposureState
     val originalIndex=exposure.exposureCompensationIndex
@@ -79,8 +79,10 @@ internal suspend fun shootNightBurst(activity: ComponentActivity,image: ImageCap
     var manual=false
     suspend fun ev(index:Int):Boolean {
         if(!exposure.isExposureCompensationSupported || step<=0f) return false
-        val f=camera.cameraControl.setExposureCompensationIndex(index.coerceIn(exposure.exposureCompensationRange.lower,exposure.exposureCompensationRange.upper))
-        return try {withContext(Dispatchers.IO){f.get(3,TimeUnit.SECONDS)};delay(150);true}
+        return try {
+            val f=camera.cameraControl.setExposureCompensationIndex(index.coerceIn(exposure.exposureCompensationRange.lower,exposure.exposureCompensationRange.upper))
+            withContext(Dispatchers.IO){f.get(3,TimeUnit.SECONDS)};delay(150);true
+        }
         catch(e:CancellationException){throw e}catch(_:Exception){false}
     }
     suspend fun clearManual() {
@@ -93,7 +95,7 @@ internal suspend fun shootNightBurst(activity: ComponentActivity,image: ImageCap
     try {
         if(exposure.isExposureCompensationSupported) ev(0)
         status("Night capture 1/"+count+" · hold steady")
-        val first=nightFrame(activity,image,false);frames+=first;onOriginal(first.file)
+        val first=nightFrame(activity,image,false);frames+=first
         if(tripod) {
             manual=try {tripodExposure(camera,first.file)}
                 catch(e:CancellationException){throw e}catch(_:Exception){clearManual();false}
@@ -113,6 +115,13 @@ internal suspend fun shootNightBurst(activity: ComponentActivity,image: ImageCap
             catch(_:Exception){break}
         }
         return frames
+    } catch(e:CancellationException) {
+        frames.forEach { it.file.delete() }
+        throw e
+    } catch(e:Exception) {
+        // A successfully captured first frame is still usable if later configuration fails.
+        if(frames.isNotEmpty()) return frames
+        throw e
     } catch(e:Throwable) {
         frames.forEach { it.file.delete() }
         throw e
