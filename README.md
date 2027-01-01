@@ -160,3 +160,8 @@ The update checker, downloads, release history and sharing now use the public `a
 
 - Read the public `updates.json` index from `AKAcam-realease` via GitHub raw content first; fall back to the releases API if the index is unavailable or invalid. The mirror workflow refreshes metadata only after the signed APK is available in the distribution repository. No GitHub login or API token on the phone.
 - Show a direct official releases browser link for network failures. Existing SHA-256, APK package, version code and signing-certificate verification remain unchanged. Android 10 minimum and permanent signing remain unchanged. The old v0.9.1 updater cannot use the new index, so install this signed fix manually once before testing another in-app upgrade.
+
+## v0.9.4 — in-app upgrade test
+
+- Version 0.9.3 successfully checked for updates on the owner's TECNO Camon 30. This version increments the Android version code to 19 for a full in-app download, verification and installation test from the `AKAcam-realease` distribution repository.
+- No changes to camera features, permissions, application ID, update verification, minimum SDK or permanent signing key. Physical download and installation testing remains pending.
