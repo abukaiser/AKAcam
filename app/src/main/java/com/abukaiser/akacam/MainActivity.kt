@@ -9,9 +9,6 @@ import android.view.Surface as AndroidSurface
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.ui.draw.scale
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
@@ -791,8 +788,8 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 } else Button(onClick = { cameraPermission.launch(Manifest.permission.CAMERA) }) { Text("Enable camera") }
-                AnimatedVisibility(visible=visibleMessage.isNotBlank() && !controlsOpen && !recordingActive, modifier=Modifier.align(Alignment.TopCenter).padding(top=6.dp,start=12.dp,end=12.dp),enter=fadeIn(),exit=fadeOut()) {
-                    Text(visibleMessage,color=Color.White,fontSize=11.sp,maxLines=3,modifier=Modifier.background(Color.Black.copy(alpha=.78f),RoundedCornerShape(8.dp)).padding(horizontal=12.dp,vertical=7.dp))
+                if(visibleMessage.isNotBlank() && !controlsOpen && !recordingActive) {
+                    Text(visibleMessage,color=Color.White,fontSize=11.sp,maxLines=3,modifier=Modifier.align(Alignment.TopCenter).padding(top=6.dp,start=12.dp,end=12.dp).background(Color.Black.copy(alpha=.78f),RoundedCornerShape(8.dp)).padding(horizontal=12.dp,vertical=7.dp))
                 }
                 if(controlsOpen) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .clip(RoundedCornerShape(topStart=14.dp,topEnd=14.dp)).background(Color(0xF2161616))
