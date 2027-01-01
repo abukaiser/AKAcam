@@ -3,6 +3,10 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+// Release signing is supplied by the owner via GitHub Actions Secrets.
+val releaseStorePath = providers.environmentVariable("AKACAM_KEYSTORE_PATH").orNull
+val releaseStorePassword = providers.environmentVariable("AKACAM_KEYSTORE_PASSWORD").orNull
+
 android {
     namespace = "com.abukaiser.akacam"
     compileSdk = 35
@@ -10,8 +14,24 @@ android {
         applicationId = "com.abukaiser.akacam"
         minSdk = 29
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.4.0"
+        versionCode = 6
+        versionName = "0.4.1"
+    }
+    signingConfigs {
+        if (!releaseStorePath.isNullOrBlank() && !releaseStorePassword.isNullOrBlank()) {
+            create("akacamRelease") {
+                storeFile = file(releaseStorePath)
+                storeType = "PKCS12"
+                storePassword = releaseStorePassword
+                keyAlias = "akacam"
+                keyPassword = releaseStorePassword
+            }
+        }
+    }
+    buildTypes {
+        getByName("release") {
+            signingConfig = signingConfigs.findByName("akacamRelease")
+        }
     }
     buildFeatures { compose = true }
     compileOptions {

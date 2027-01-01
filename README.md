@@ -1,4 +1,4 @@
-# AKAcam — cloud development preview (0.4.0)
+# AKAcam — cloud development preview (0.4.1)
 
 An original professional Android camera app by Abu Kaiser. This repository contains the development previews, not a complete production release.
 
@@ -10,8 +10,8 @@ An original professional Android camera app by Abu Kaiser. This repository conta
 - Run `gradle :app:assembleDebug :app:lintDebug :app:testDebugUnitTest`.
 - APK output: `app/build/outputs/apk/debug/app-debug.apk`.
 - No Gradle wrapper is bundled: GitHub Actions installs the pinned Gradle distribution.
-- CI builds every main push, PR and manual run. Successful pushes to main create a numbered debug-signed prerelease APK automatically. Version tags (e.g. v0.1.0) also create prereleases after the build passes.
-- Production distribution requires a stable private signing key, stored securely outside the source repository. Debug APKs are development previews and are not suitable for Play Store publishing or reliable in-place upgrades across different CI signing keys.
+- CI builds and tests debug APKs on main pushes, PRs and manual runs. Only verified release-signed APKs are published for main and version-tag builds or manual runs of main. No debug APK is published by the release job.
+- Owner must configure the permanent signing key once: [Release signing setup](docs/RELEASE_SIGNING.md). The signing job fails closed if secrets are absent or the certificate fingerprint does not match.
 
 ## Milestone 1 — camera foundation (v0.1.0 build passed; device testing pending)
 
@@ -87,3 +87,7 @@ Connect authorized repository access first. Inspect existing files/default branc
 ## Known limitations
 
 The first four previews passed GitHub Actions build and lint checks. The media editor update requires CI and physical-device testing. Camera capabilities and device-specific APIs require verification. The project uses a portrait UI and stores only the media URIs created by this app for its in-app gallery.
+
+## Signing migration (v0.4.1)
+
+The application ID remains `com.abukaiser.akacam` and version code is 6. Signed releases will use the owner's same private key and a pinned certificate fingerprint. A one-time uninstall of previous debug-signed versions may be necessary; back up media first. Signing setup and physical-device upgrade testing are pending.
