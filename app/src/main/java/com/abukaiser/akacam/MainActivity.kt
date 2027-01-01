@@ -3,6 +3,7 @@ package com.abukaiser.akacam
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ContentValues
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
@@ -52,7 +53,7 @@ import java.util.Locale
 private val Lime = Color(0xFFD8FF45)
 private val Surface = Color(0xFF171B1D)
 private val Background = Color(0xFF0C0F11)
-private data class Shot(val uri: Uri, val isVideo: Boolean)
+private data class Shot(val uri: Uri, val isVideo: Boolean, val isRaw: Boolean = false)
 
 class MainActivity : ComponentActivity() {
     private lateinit var controller: LifecycleCameraController
@@ -72,6 +73,8 @@ class MainActivity : ComponentActivity() {
     private var ready by mutableStateOf(false)
     private var captureBusy by mutableStateOf(false)
     private var video by mutableStateOf(false)
+    private var pro by mutableStateOf(false)
+    private var restoreCamera by mutableStateOf(false)
     private var recordingActive by mutableStateOf(false)
     private var recording: Recording? = null
     private val shots = mutableStateListOf<Shot>()
@@ -92,15 +95,27 @@ class MainActivity : ComponentActivity() {
         }
         controller.torchState.observe(this) { torch = it == androidx.camera.core.TorchState.ON }
         val saved = getPreferences(MODE_PRIVATE).getString("media", "").orEmpty()
-        saved.lineSequence().filter { it.startsWith("P|") || it.startsWith("V|") }
-            .forEach { shots.add(Shot(Uri.parse(it.substring(2)), it.startsWith("V|"))) }
+        saved.lineSequence().filter { it.startsWith("P|") || it.startsWith("V|") || it.startsWith("R|") }
+            .forEach { shots.add(Shot(Uri.parse(it.substring(2)), it.startsWith("V|"), it.startsWith("R|"))) }
         cameraAllowed = granted(Manifest.permission.CAMERA)
         audioAllowed = granted(Manifest.permission.RECORD_AUDIO)
         if (cameraAllowed) connectCamera()
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Lime, onPrimary = Background,
                 background = Background, surface = Surface, onSurface = Color.White)) {
-                CameraScreen()
+                LaunchedEffect(pro) {
+                    if (!pro && restoreCamera) {
+                        restoreCamera = false
+                        connectCamera()
+                    }
+                }
+                if (pro) ProCameraScreen(this@MainActivity, front, onBack = {
+                    video = false
+                    ready = false
+                    restoreCamera = true
+                    pro = false
+                }, onSaved = { uri, raw -> saveShot(uri, false, raw) })
+                else CameraScreen()
             }
         }
     }
@@ -155,12 +170,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun fileName() = "AKA_" + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
-    private fun saveShot(uri: Uri, isVideo: Boolean) {
-        shots.add(0, Shot(uri, isVideo))
+    private fun saveShot(uri: Uri, isVideo: Boolean, isRaw: Boolean = false) {
+        shots.add(0, Shot(uri, isVideo, isRaw))
         getPreferences(MODE_PRIVATE).edit().putString("media", shots.joinToString("\n") {
-            (if (it.isVideo) "V|" else "P|") + it.uri.toString()
+            (if (it.isVideo) "V|" else if (it.isRaw) "R|" else "P|") + it.uri.toString()
         }).apply()
-        message = if (isVideo) "Video saved" else "Photo saved"
+        message = if (isVideo) "Video saved" else if (isRaw) "RAW file saved" else "Photo saved"
     }
 
     private fun takePhoto() {
@@ -263,6 +278,17 @@ class MainActivity : ComponentActivity() {
                     if (item.isVideo) AndroidView(factory = { context ->
                         VideoView(context).apply { setVideoURI(item.uri); setOnPreparedListener { start() } }
                     }, modifier = Modifier.fillMaxSize())
+                    else if (item.isRaw) Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("RAW / DNG")
+                        Text("Open this unprocessed photo in a RAW-compatible editor.")
+                        Button(onClick = {
+                            runCatching {
+                                val intent = Intent(Intent.ACTION_VIEW).setDataAndType(item.uri, "image/x-adobe-dng")
+                                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                startActivity(Intent.createChooser(intent, "Open RAW photo"))
+                            }.onFailure { message = "No RAW viewer available." }
+                        }) { Text("Open DNG") }
+                    }
                     else AndroidView(factory = { context ->
                         ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_CENTER; setImageURI(item.uri) }
                     }, modifier = Modifier.fillMaxSize())
@@ -274,6 +300,7 @@ class MainActivity : ComponentActivity() {
                         Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(8.dp)).background(Surface)
                             .clickable { selected = shot }, contentAlignment = Alignment.Center) {
                             if (shot.isVideo) Text("▶ VIDEO", color = Lime)
+                            else if (shot.isRaw) Text("RAW / DNG", color = Lime)
                             else AndroidView(factory = { context ->
                                 ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
                             }, update = { view ->
@@ -347,6 +374,12 @@ class MainActivity : ComponentActivity() {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                 TextButton(enabled = !busy && ready, onClick = { setVideoMode(false) }) { Text("PHOTO", color = if (!video) Lime else Color.Gray) }
                 TextButton(enabled = !busy && ready, onClick = { setVideoMode(true) }) { Text("VIDEO", color = if (video) Lime else Color.Gray) }
+                TextButton(enabled = !busy && ready, onClick = {
+                    if (torch) controller.enableTorch(false)
+                    controller.unbind()
+                    ready = false
+                    pro = true
+                }) { Text("PRO") }
                 if (video) TextButton(enabled = !busy, onClick = { audioPermission.launch(Manifest.permission.RECORD_AUDIO) }) {
                     Text(if (audioAllowed) "MIC ON" else "MIC OFF")
                 }

@@ -1,10 +1,10 @@
-# AKAcam — cloud development preview (0.1.0)
+# AKAcam — cloud development preview (0.2.0)
 
-An original professional Android camera app by Abu Kaiser. This repository is the first development milestone, not a complete release or a verified APK.
+An original professional Android camera app by Abu Kaiser. This repository contains the development previews, not a complete production release.
 
 ## Build
 
-- Kotlin and Jetpack Compose, CameraX 1.4.1.
+- Kotlin and Jetpack Compose, CameraX 1.5.0.
 - Android 10 (API 29) minimum; compile/target API 35.
 - JDK 17, Gradle 8.9, Android SDK platform 35.
 - Run `gradle :app:assembleDebug :app:lintDebug :app:testDebugUnitTest`.
@@ -13,7 +13,7 @@ An original professional Android camera app by Abu Kaiser. This repository is th
 - CI builds every main push, PR and manual run. Successful pushes to main create a numbered debug-signed prerelease APK automatically. Version tags (e.g. v0.1.0) also create prereleases after the build passes.
 - Production distribution requires a stable private signing key, stored securely outside the source repository. Debug APKs are development previews and are not suitable for Play Store publishing or reliable in-place upgrades across different CI signing keys.
 
-## Milestone 1 — source implementation (not yet compiled or device-tested)
+## Milestone 1 — camera foundation (v0.1.0 build passed; device testing pending)
 
 - Live camera preview, JPEG photo capture and MP4 video to shared device storage.
 - Front/rear switching, flash modes, torch, pinch/slider zoom, tap autofocus and exposure compensation, as supported by the device.
@@ -22,15 +22,23 @@ An original professional Android camera app by Abu Kaiser. This repository is th
 - Original charcoal and lime interface, temporary vector launcher icon.
 - Media stays on the device. No account, backend, tracking or automatic upload.
 
+## Milestone 2 — Pro camera (v0.2.0)
+
+- Dedicated camera session with capability-gated manual ISO, shutter speed and focus, grid, zoom and JPEG/RAW selector.
+- Exposure controls use Android Camera2 request options. Long exposures are limited to one second where possible for responsive preview.
+- RAW capture uses CameraX DNG support and is stored in Pictures/AKAcam. The gallery identifies DNG and can launch an installed RAW-compatible viewer; it does not develop RAW images internally.
+- Manual sensor values are requests; actual settings and image quality must be confirmed on a real device. A rejected request disables capture until settings are changed or the session is reopened.
+- Debug APK updates may require uninstalling the earlier debug build if the runner signs with a different key. Uninstalling removes app settings/history; shared captures generally remain.
+
 ## Full requested scope
 
 | User requirement | Current milestone |
 | --- | --- |
-| Photo capture, video recording, front/rear camera, flash/torch, zoom | Source implemented; needs build and phone testing |
+| Photo capture, video recording, front/rear camera, flash/torch, zoom | Source implemented; needs phone testing |
 | Timer and grid | Source implemented; needs phone testing |
 | Built-in gallery | Basic capture history and playback source implemented |
-| Manual ISO and exposure | Exposure compensation only; manual sensor ISO/shutter pending |
-| Manual focus | Tap autofocus only; manual distance pending |
+| Manual ISO and exposure | Pro mode: manual ISO and exposure time where supported; EV in regular camera |
+| Manual focus | Pro mode: manual lens focus distance where supported; tap autofocus in normal mode |
 | Photo filters | Pending |
 | Beauty mode | Pending |
 | Portrait mode | Pending; check supported camera extensions |
@@ -38,7 +46,7 @@ An original professional Android camera app by Abu Kaiser. This repository is th
 | Photo and video editing | Pending |
 | Watermark | Pending |
 | GPS tagging | Pending; explicit opt-in and runtime location permission |
-| RAW capture | Pending; only devices supporting RAW/DNG |
+| RAW capture | Pro mode: DNG on RAW-capable lenses; JPEG fallback |
 
 ## Development phases
 
@@ -56,4 +64,4 @@ Connect authorized repository access first. Inspect existing files/default branc
 
 ## Known limitations
 
-This preview was written in a cloud environment without Gradle/Android SDK; it has not been compiled, linted, installed or hardware-tested. Camera capabilities and device-specific APIs require verification. The project uses a portrait UI and stores only the media URIs created by this app for its in-app gallery.
+The first preview passed the GitHub Actions build and lint checks. The new Pro implementation must pass CI and physical-device tests. Camera capabilities and device-specific APIs require verification. The project uses a portrait UI and stores only the media URIs created by this app for its in-app gallery.
