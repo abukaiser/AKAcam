@@ -1,4 +1,4 @@
-# AKAcam — cloud development preview (0.3.1)
+# AKAcam — cloud development preview (0.4.0)
 
 An original professional Android camera app by Abu Kaiser. This repository contains the development previews, not a complete production release.
 
@@ -43,6 +43,15 @@ An original professional Android camera app by Abu Kaiser. This repository conta
 
 The supplied silver folded-A and pastel camera artwork is used as the launcher icon and camera-screen logo. The launcher asset is a 512 × 512 WebP conversion of the provided square image; Android launcher masks may change the visible outline.
 
+## Milestone 4 — Built-in media editor (v0.4.0)
+
+- Open Gallery → select a captured photo/video → Edit; or use Import to pick media through Android's system photo picker. No broad media access permission is required.
+- Photo editor: filters with intensity, brightness/contrast/saturation, centered aspect-ratio crop, 90° rotation, mirror, optional custom bottom-right text watermark, reset and live rendered preview.
+- Save Copy creates a new JPEG in Pictures/AKAcam (max 3072px on the long edge for memory). Source is never overwritten; original metadata is not preserved in the re-encoded JPEG. RAW/DNG development is not supported by the internal photo editor.
+- Video editor: single-clip trim with start and end selection, selected-clip playback, mute audio, 90° rotations at export, cancel and reset. Media3 Transformer creates a new H.264 MP4 (AAC audio if retained) in Movies/AKAcam. Codec/format availability depends on device hardware. Rotation is applied in export, not clip preview. No multi-track timeline, speed effects or transitions in this milestone.
+- The original photos/videos remain unchanged; new exports are added to AKAcam's gallery history. Camera is paused while browsing/editing to release resources. Video exports need temporary free storage and should complete with the app open.
+- Unit tests cover centered crop and trim boundaries.
+
 ## Full requested scope
 
 | User requirement | Current milestone |
@@ -56,8 +65,8 @@ The supplied silver folded-A and pastel camera artwork is used as the launcher i
 | Beauty mode | OEM Face Retouch where supported |
 | Portrait mode | OEM Bokeh where supported |
 | Night mode | OEM Night where supported |
-| Photo and video editing | Pending |
-| Watermark | Pending |
+| Photo and video editing | Non-destructive JPEG photo editing and single-clip MP4 trim, rotation and mute |
+| Watermark | Optional custom text on edited photos; capture watermark and video watermark pending |
 | GPS tagging | Pending; explicit opt-in and runtime location permission |
 | RAW capture | Pro mode: DNG on RAW-capable lenses; JPEG fallback |
 
@@ -77,4 +86,4 @@ Connect authorized repository access first. Inspect existing files/default branc
 
 ## Known limitations
 
-The first two previews passed GitHub Actions build and lint checks. The creative update requires CI and physical-device testing. Camera capabilities and device-specific APIs require verification. The project uses a portrait UI and stores only the media URIs created by this app for its in-app gallery.
+The first four previews passed GitHub Actions build and lint checks. The media editor update requires CI and physical-device testing. Camera capabilities and device-specific APIs require verification. The project uses a portrait UI and stores only the media URIs created by this app for its in-app gallery.

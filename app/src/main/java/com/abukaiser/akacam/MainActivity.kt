@@ -12,6 +12,8 @@ import android.widget.ImageView
 import android.widget.VideoView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
@@ -258,7 +260,30 @@ class MainActivity : ComponentActivity() {
         var timer by remember { mutableIntStateOf(0) }
         var count by remember { mutableIntStateOf(0) }
         var gallery by remember { mutableStateOf(false) }
+        var galleryPaused by remember { mutableStateOf(false) }
         var selected by remember { mutableStateOf<Shot?>(null) }
+        var editor by remember { mutableStateOf<Shot?>(null) }
+        val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+            if (uri != null) {
+                val type = contentResolver.getType(uri).orEmpty()
+                if (type.startsWith("video/") || type.startsWith("image/")) {
+                    if (type.contains("dng", ignoreCase = true)) message = "RAW development is not supported in the editor."
+                    else editor = Shot(uri, type.startsWith("video/"))
+                } else message = "Unsupported media type."
+            }
+        }
+        LaunchedEffect(gallery) {
+            if (gallery) {
+                if (torch) controller.enableTorch(false)
+                controller.unbind()
+                ready = false
+                galleryPaused = true
+            } else if (galleryPaused) {
+                galleryPaused = false
+                video = false
+                connectCamera()
+            }
+        }
         BackHandler(gallery || selected != null) {
             if (selected != null) selected = null else gallery = false
         }
@@ -268,6 +293,17 @@ class MainActivity : ComponentActivity() {
                 if (count == 1) takePhoto()
                 count--
             }
+        }
+        val editing = editor
+        if (editing != null) {
+            val onSaved: (Uri) -> Unit = { uri ->
+                saveShot(uri, editing.isVideo)
+                selected = Shot(uri, editing.isVideo)
+                editor = null
+            }
+            if (editing.isVideo) VideoEditorScreen(this@MainActivity, editing.uri, onBack = { editor = null }, onSaved = onSaved)
+            else PhotoEditorScreen(this@MainActivity, editing.uri, onBack = { editor = null }, onSaved = onSaved)
+            return
         }
         Column(Modifier.fillMaxSize().background(Background).systemBarsPadding().padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -285,7 +321,9 @@ class MainActivity : ComponentActivity() {
             if (gallery) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = { if (selected != null) selected = null else gallery = false }) { Text("Back") }
-                    Text(if (selected == null) "${shots.size} captures" else "Preview")
+                    Text(if (selected == null) "${shots.size} captures" else "Preview",modifier=Modifier.weight(1f))
+                    if (selected == null) TextButton(onClick = { importPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }) { Text("Import") }
+                    else if (selected?.isRaw == false) Button(onClick = { editor = selected }) { Text("Edit") }
                 }
                 val item = selected
                 if (item != null) {
@@ -307,7 +345,7 @@ class MainActivity : ComponentActivity() {
                         ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_CENTER; setImageURI(item.uri) }
                     }, modifier = Modifier.fillMaxSize())
                 } else if (shots.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("Your captures will appear here.")
+                    Text(if (message.isBlank()) "Your captures will appear here." else message)
                 } else LazyVerticalGrid(columns = GridCells.Fixed(3), contentPadding = PaddingValues(3.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     items(shots) { shot ->
