@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The artwork occupies approximately 75% of the visible launcher viewport.
+     Preserve the existing logo asset for in-app branding. -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@mipmap/akacam_logo"
+    android:insetLeft="17%"
+    android:insetTop="18.5%"
+    android:insetRight="20%"
+    android:insetBottom="18.5%" />

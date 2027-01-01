@@ -1,4 +1,4 @@
-# AKAcam — cloud development preview (0.4.1)
+# AKAcam — cloud development preview (0.4.2)
 
 An original professional Android camera app by Abu Kaiser. This repository contains the development previews, not a complete production release.
 
@@ -91,3 +91,7 @@ The first four previews passed GitHub Actions build and lint checks. The media e
 ## Signing migration (v0.4.1)
 
 The application ID remains `com.abukaiser.akacam` and version code is 6. Signed releases will use the owner's same private key and a pinned certificate fingerprint. A one-time uninstall of previous debug-signed versions may be necessary; back up media first. Signing setup and physical-device upgrade testing are pending.
+
+## Launcher icon sizing (v0.4.2)
+
+The launcher now uses an adaptive icon with a white background and the original silver A/camera artwork sized to occupy more of the launcher tile. In-app branding is unchanged. The package and signing key remain unchanged; version code is 7. Actual launcher masking and icon size vary by device.
