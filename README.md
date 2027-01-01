@@ -1,4 +1,4 @@
-# AKAcam — cloud development preview (0.5.2)
+# AKAcam — cloud development preview (0.6.0)
 
 An original professional Android camera app by Abu Kaiser. This repository contains the development previews, not a complete production release.
 
@@ -116,3 +116,11 @@ The launcher now uses an adaptive icon with a white background and the original 
 - Original monochrome camera layout with a larger, correctly proportioned viewfinder, restrained gold highlights, compact line icons, a minimal mode rail and a dedicated shutter.
 - Settings overlay keeps quality, timer, microphone, night video, zoom and exposure available without permanently shrinking the preview. Flash and torch have separate top-bar controls.
 - Neutral dark theme and explicit foreground colors across capture and editor screens. Existing capture capabilities, Android 10 minimum and release signing are unchanged. Device-level visual and camera testing remains pending.
+
+## v0.6.0 — framing and native high-resolution capture
+
+- 4:3, 16:9, 1:1 and Full photo framing using the CameraX viewport and fill-center preview. Full is a crop, not an increase in megapixels. Video keeps its normal 16:9 framing.
+- Native tap focus with a focus-point indicator and nearby EV +/- controls; animated zoom selection, shutter flash and mode highlight; temporary capture feedback with real saved dimensions; distinguishable flash off, on and auto icons.
+- Standard requests a 4000×3000-class JPEG, Auto max requests the best CameraX stream. Actual output depends on the camera and the selected crop.
+- The active lens is inspected for normal/high-resolution JPEG streams and, on Android 12+ where advertised, maximum sensor pixel mode. A separate native Camera2 high-resolution JPEG session is offered only when an eligible high-res 4:3 format and metering stream are reported. Sensor mode uses 1×, flash/torch off and auto exposure, with a bounded metering phase and 12-second timeout. Unsupported combinations restore CameraX and tell the user to retry; no software upscaling or guaranteed 50 MP claim. Tecno Camon 30 and other phones require real-device validation.
+- Android 10 minimum, application ID and permanent signing unchanged.

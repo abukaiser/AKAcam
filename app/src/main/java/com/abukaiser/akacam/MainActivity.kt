@@ -4,6 +4,19 @@ import android.Manifest
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.os.Build
+import android.view.MotionEvent
+import android.view.Surface as AndroidSurface
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.ui.draw.scale
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlin.math.roundToInt
 import android.util.Range
 import androidx.camera.core.DynamicRange
 import androidx.camera.video.Quality
@@ -102,6 +115,16 @@ class MainActivity : ComponentActivity() {
     private var creative by mutableStateOf(false)
     private var openNight by mutableStateOf(false)
     private var maximumPhoto by mutableStateOf(true)
+    private var sensorPhoto by mutableStateOf(false)
+    private var photoCapabilities by mutableStateOf(PhotoCapabilities(null,null,null))
+    private var frame by mutableStateOf("4:3")
+    private var focusPoint by mutableStateOf<Offset?>(null)
+    private var focusToken by mutableIntStateOf(0)
+    private var exposureStep by mutableFloatStateOf(0f)
+    private var nativeJob: Job? = null
+    private var zoomJob: Job? = null
+    private var shutterPulse by mutableIntStateOf(0)
+    private var previewRotation = AndroidSurface.ROTATION_0
     private var videoQuality by mutableStateOf(Quality.HIGHEST)
     private var availableVideoQualities by mutableStateOf(emptyList<Quality>())
     private var nightVideo by mutableStateOf(false)
@@ -201,10 +224,13 @@ class MainActivity : ComponentActivity() {
     private fun refreshCapabilities() {
         val info = controller.cameraInfo ?: return
         hasFlash = info.hasFlashUnit()
+        photoCapabilities = runCatching { inspectPhotoCapabilities(info) }.getOrDefault(PhotoCapabilities(null,null,null))
+        if(photoCapabilities.native == null) sensorPhoto = false
         val state = info.exposureState
         exposureMin = if (state.isExposureCompensationSupported) state.exposureCompensationRange.lower else 0
         exposureMax = if (state.isExposureCompensationSupported) state.exposureCompensationRange.upper else 0
         exposure = state.exposureCompensationIndex
+        exposureStep = state.exposureCompensationStep.toFloat()
         nativeLowLight = Build.VERSION.SDK_INT >= 35 && info.isLowLightBoostSupported()
         availableVideoQualities = runCatching {
             Recorder.getVideoCapabilities(info).getSupportedQualities(DynamicRange.SDR)
@@ -212,6 +238,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun changePhotoQuality(maximum: Boolean) {
+        sensorPhoto = false
         if (!ready || video || captureBusy || recordingActive || maximumPhoto == maximum) return
         runCatching {
             controller.setImageCaptureResolutionSelector(photoResolution(maximum))
@@ -320,6 +347,8 @@ class MainActivity : ComponentActivity() {
                 message = "Selected lens uses compatible photo resolution"
             }
             front = !front
+            sensorPhoto = false
+            focusPoint = null
             flash = ImageCapture.FLASH_MODE_OFF
             controller.imageCaptureFlashMode = flash
             refreshCapabilities()
@@ -332,6 +361,7 @@ class MainActivity : ComponentActivity() {
             if (nightVideo) toggleNightVideoMode(false)
             controller.setEnabledUseCases(if (enabled) CameraController.VIDEO_CAPTURE else CameraController.IMAGE_CAPTURE)
             video = enabled
+            focusPoint = null
             refreshCapabilities()
         }.onFailure { message = it.localizedMessage ?: "Capture mode unavailable." }
     }
@@ -370,8 +400,96 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun setExposure(value: Int) {
+        if(!ready || captureBusy || nightVideo || exposureMax <= exposureMin) return
+        val index=value.coerceIn(exposureMin,exposureMax)
+        if(index==exposure) return
+        exposure=index
+        controller.cameraControl?.setExposureCompensationIndex(index)
+    }
+
+    private fun smoothZoom(factor: Float) {
+        zoomJob?.cancel()
+        val start=zoom
+        val end=factor.coerceIn(minZoom,maxZoom)
+        zoomJob=lifecycleScope.launch {
+            for(i in 1..9) {
+                if(!ready || captureBusy) break
+                val t=i/9f
+                val eased=t*t*(3f-2f*t)
+                controller.setZoomRatio(start+(end-start)*eased)
+                delay(22)
+            }
+        }
+    }
+
+    private fun selectSensorPhoto() {
+        val mode=photoCapabilities.native ?: return
+        if(!ready || video || captureBusy || recordingActive) return
+        changePhotoQuality(true)
+        sensorPhoto=true
+        frame="4:3"
+        zoomJob?.cancel()
+        controller.setZoomRatio(1f.coerceIn(minZoom,maxZoom))
+        setExposure(0)
+        flash=ImageCapture.FLASH_MODE_OFF
+        controller.imageCaptureFlashMode=flash
+        if(torch) controller.enableTorch(false)
+        message=megapixelLabel(mode.jpeg)+" sensor • 4:3, 1×, auto exposure"
+    }
+
+    private fun takeSensorPhoto(mode: NativePhotoMode) {
+        captureBusy=true
+        shutterPulse++
+        nativeJob=lifecycleScope.launch {
+            try {
+                message="Capturing full sensor photo… hold steady"
+                ready=false
+                controller.unbind()
+                delay(450)
+                val data=captureNativeJpeg(this@MainActivity,mode,previewRotation)
+                val uri=withContext(Dispatchers.IO) {
+                    val values=ContentValues().apply {
+                        put(MediaStore.Images.Media.DISPLAY_NAME,fileName()+".jpg")
+                        put(MediaStore.Images.Media.MIME_TYPE,"image/jpeg")
+                        put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/AKAcam")
+                        put(MediaStore.Images.Media.IS_PENDING,1)
+                    }
+                    val created=contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values)
+                        ?: error("Could not create JPEG")
+                    try {
+                        contentResolver.openOutputStream(created)?.use { it.write(data) } ?: error("Could not save JPEG")
+                        contentResolver.update(created,ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING,0) },null,null)
+                        created
+                    } catch(e: Exception) { contentResolver.delete(created,null,null); throw e }
+                }
+                saveShot(uri,false)
+            } catch(e: TimeoutCancellationException) {
+                sensorPhoto=false
+                message="Sensor capture timed out. Tap shutter to use standard camera."
+            } catch(e: CancellationException) {
+                throw e
+            } catch(e: Exception) {
+                sensorPhoto=false
+                message="Sensor capture unavailable. Tap shutter to use standard camera."
+            } finally {
+                captureBusy=false
+                if(!isDestroyed && !isFinishing) connectCamera()
+            }
+        }
+    }
+
     private fun takePhoto() {
         if (!ready || captureBusy || video) return
+        if(sensorPhoto) {
+            val mode=photoCapabilities.native
+            if(mode != null && frame=="4:3" && kotlin.math.abs(zoom-1f)<.05f && flash==ImageCapture.FLASH_MODE_OFF && !torch && exposure==0) {
+                takeSensorPhoto(mode); return
+            }
+            sensorPhoto=false
+            message="Sensor mode requires 4:3, 1×, flash off and EV 0. Using CameraX."
+        }
+        shutterPulse++
         captureBusy = true
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, fileName() + ".jpg")
@@ -432,13 +550,22 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         recording?.stop()
+        nativeJob?.cancel()
+        zoomJob?.cancel()
         super.onStop()
     }
 
+    @SuppressLint("ClickableViewAccessibility")
     @Composable
     private fun CameraScreen() {
         var grid by remember { mutableStateOf(false) }
         var controlsOpen by remember { mutableStateOf(false) }
+        var visibleMessage by remember { mutableStateOf("") }
+        var blink by remember { mutableStateOf(false) }
+        val flashAlpha by animateFloatAsState(if(blink) .42f else 0f,tween(if(blink) 45 else 180),label="shutter flash")
+        LaunchedEffect(shutterPulse) { if(shutterPulse>0) { blink=true; delay(65); blink=false } }
+        LaunchedEffect(message) { visibleMessage=message.trim(); delay(if(message.startsWith("Saved") || message.contains("saved")) 2800L else 4200L); visibleMessage="" }
+        LaunchedEffect(focusToken) { if(focusPoint!=null) { delay(5200); focusPoint=null } }
         var timer by remember { mutableIntStateOf(0) }
         var count by remember { mutableIntStateOf(0) }
         var gallery by remember { mutableStateOf(false) }
@@ -552,13 +679,13 @@ class MainActivity : ComponentActivity() {
                 verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.clip(RoundedCornerShape(6.dp)).clickable(enabled=canChange) { controlsOpen = !controlsOpen }
                     .padding(horizontal=8.dp, vertical=10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (video) videoQualityLabel(videoQuality) else if (maximumPhoto) "MAX" else "STD",
+                    Text(if (video) videoQualityLabel(videoQuality) else if(sensorPhoto) megapixelLabel(photoCapabilities.native?.jpeg) else if(maximumPhoto) "Auto max" else "12 MP target",
                         fontSize=13.sp, fontWeight=FontWeight.SemiBold, color=Color.White)
                     Spacer(Modifier.width(5.dp))
                     CameraGlyph("chevron", Color.LightGray, Modifier.size(14.dp))
                 }
                 Spacer(Modifier.weight(1f))
-                if (!video) CameraAction("flash", "Flash: " + when(flash) {
+                if (!video) CameraAction(when(flash){ImageCapture.FLASH_MODE_OFF->"flashoff";ImageCapture.FLASH_MODE_AUTO->"flashauto";else->"flash"}, "Flash: " + when(flash) {
                     ImageCapture.FLASH_MODE_ON -> "on"; ImageCapture.FLASH_MODE_AUTO -> "auto"; else -> "off"
                 }, selected=flash != ImageCapture.FLASH_MODE_OFF, enabled=hasFlash && canChange) {
                     flash = when(flash) {
@@ -567,18 +694,36 @@ class MainActivity : ComponentActivity() {
                         else -> ImageCapture.FLASH_MODE_OFF
                     }
                     controller.imageCaptureFlashMode = flash
+                    if(flash != ImageCapture.FLASH_MODE_OFF) sensorPhoto=false
                 }
-                CameraAction("torch", "Torch", selected=torch, enabled=hasFlash && !captureBusy && !nightVideo) { controller.enableTorch(!torch) }
+                CameraAction("torch", "Torch", selected=torch, enabled=hasFlash && !captureBusy && !nightVideo) { if(!torch) sensorPhoto=false; controller.enableTorch(!torch) }
                 CameraAction("grid", "Grid lines", selected=grid) { grid = !grid }
                 CameraAction(if(controlsOpen) "close" else "tools", "Camera settings", selected=controlsOpen, enabled=canChange || controlsOpen) { controlsOpen = !controlsOpen }
             }
             Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black), contentAlignment = Alignment.Center) {
                 if (cameraAllowed) {
-                    Box(Modifier.aspectRatio(if(video) 9f/16f else 3f/4f).align(Alignment.Center)) {
+                    BoxWithConstraints(Modifier.align(Alignment.Center).then(
+                        if(!video && frame=="Full") Modifier.fillMaxSize()
+                        else Modifier.aspectRatio(if(video) 9f/16f else when(frame) { "16:9"->9f/16f; "1:1"->1f; else->3f/4f })
+                    )) {
                         AndroidView(factory = { context ->
                             PreviewView(context).apply {
                                 implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-                                scaleType = PreviewView.ScaleType.FIT_CENTER
+                                scaleType = PreviewView.ScaleType.FILL_CENTER
+                                // PreviewView still receives native tap focus and pinch zoom.
+                                var start=Offset.Zero
+                                var multi=false
+                                setOnTouchListener { view,event ->
+                                    if(event.actionMasked==MotionEvent.ACTION_DOWN) { start=Offset(event.x,event.y); multi=false; zoomJob?.cancel() }
+                                    if(event.pointerCount>1) { multi=true; sensorPhoto=false }
+                                    if(event.actionMasked==MotionEvent.ACTION_UP && !multi && ready && !captureBusy &&
+                                        (Offset(event.x,event.y)-start).getDistance()<24f) {
+                                        focusPoint=Offset((event.x/view.width.coerceAtLeast(1)).coerceIn(0f,1f), (event.y/view.height.coerceAtLeast(1)).coerceIn(0f,1f))
+                                        focusToken++
+                                    }
+                                    false
+                                }
+                                previewRotation=display?.rotation ?: AndroidSurface.ROTATION_0
                                 try {
                                     controller = this@MainActivity.controller
                                 } catch(e: IllegalArgumentException) {
@@ -591,7 +736,7 @@ class MainActivity : ComponentActivity() {
                                     if (state == PreviewView.StreamState.STREAMING) refreshCapabilities()
                                 }
                             }
-                        }, modifier = Modifier.fillMaxSize())
+                        }, update={ view -> previewRotation=view.display?.rotation ?: AndroidSurface.ROTATION_0 }, modifier = Modifier.fillMaxSize())
                         if(grid) Canvas(Modifier.fillMaxSize()) {
                             for(i in 1..2) {
                                 val x=size.width*i/3; val y=size.height*i/3
@@ -599,6 +744,23 @@ class MainActivity : ComponentActivity() {
                                 drawLine(Color.White.copy(alpha=.45f),Offset(0f,y),Offset(size.width,y),1f)
                             }
                         }
+                        val focus=focusPoint
+                        if(focus!=null && !controlsOpen && !captureBusy) {
+                            val left=(maxWidth*focus.x-26.dp).coerceIn(0.dp,(maxWidth-52.dp).coerceAtLeast(0.dp))
+                            val top=(maxHeight*focus.y-26.dp).coerceIn(0.dp,(maxHeight-52.dp).coerceAtLeast(0.dp))
+                            Box(Modifier.offset(x=left,y=top).size(52.dp).border(1.dp,Lime,RoundedCornerShape(5.dp)))
+                            if(exposureMax>exposureMin && !nightVideo && !recordingActive) {
+                                val side=if(focus.x>.64f) (left-46.dp).coerceAtLeast(0.dp) else (left+56.dp).coerceAtMost((maxWidth-42.dp).coerceAtLeast(0.dp))
+                                Column(Modifier.offset(x=side,y=(top-26.dp).coerceIn(0.dp,(maxHeight-104.dp).coerceAtLeast(0.dp)))
+                                    .width(42.dp).background(Color.Black.copy(alpha=.65f),RoundedCornerShape(9.dp)).padding(vertical=2.dp),
+                                    horizontalAlignment=Alignment.CenterHorizontally) {
+                                    Text("+",color=Lime,fontSize=20.sp,modifier=Modifier.clickable { sensorPhoto=false; setExposure(exposure+1); focusToken++ }.padding(7.dp))
+                                    Text(String.format(Locale.US,"%+.1f", exposure*exposureStep),color=Color.White,fontSize=10.sp,maxLines=1)
+                                    Text("−",color=Lime,fontSize=20.sp,modifier=Modifier.clickable { sensorPhoto=false; setExposure(exposure-1); focusToken++ }.padding(7.dp))
+                                }
+                            }
+                        }
+                        if(flashAlpha>.001f) Box(Modifier.fillMaxSize().background(Color.White.copy(alpha=flashAlpha)))
                         if(nightVideo) Text(if(lowLightWorking) "LOW LIGHT" else "EV ASSIST",
                             color=Lime, fontSize=11.sp, modifier=Modifier.align(Alignment.TopStart).padding(12.dp)
                                 .background(Color.Black.copy(alpha=.65f), RoundedCornerShape(4.dp)).padding(6.dp))
@@ -617,9 +779,10 @@ class MainActivity : ComponentActivity() {
                             verticalAlignment=Alignment.CenterVertically) {
                             listOf(.5f,1f,2f,3f,5f).filter { it>=minZoom && it<=maxZoom }.forEach { factor ->
                                 val active=kotlin.math.abs(zoom-factor)<.08f
+                                val selection by animateColorAsState(if(active) Color.White.copy(alpha=.17f) else Color.Transparent,label="zoom selection")
                                 Box(Modifier.size(40.dp).clip(CircleShape)
-                                    .background(if(active) Color.White.copy(alpha=.17f) else Color.Transparent)
-                                    .clickable(enabled=ready && !captureBusy) { controller.setZoomRatio(factor) },
+                                    .background(selection)
+                                    .clickable(enabled=ready && !captureBusy) { if(kotlin.math.abs(factor-1f)>.05f) sensorPhoto=false; smoothZoom(factor) },
                                     contentAlignment=Alignment.Center) {
                                     Text(String.format(Locale.US,if(factor%1f==0f) "%.0f×" else "%.1f×",factor),
                                         color=if(active) Lime else Color.White, fontSize=12.sp, fontWeight=if(active) FontWeight.SemiBold else FontWeight.Normal)
@@ -628,9 +791,12 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 } else Button(onClick = { cameraPermission.launch(Manifest.permission.CAMERA) }) { Text("Enable camera") }
+                AnimatedVisibility(visible=visibleMessage.isNotBlank() && !controlsOpen && !recordingActive, modifier=Modifier.align(Alignment.TopCenter).padding(top=6.dp,start=12.dp,end=12.dp),enter=fadeIn(),exit=fadeOut()) {
+                    Text(visibleMessage,color=Color.White,fontSize=11.sp,maxLines=3,modifier=Modifier.background(Color.Black.copy(alpha=.78f),RoundedCornerShape(8.dp)).padding(horizontal=12.dp,vertical=7.dp))
+                }
                 if(controlsOpen) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .clip(RoundedCornerShape(topStart=14.dp,topEnd=14.dp)).background(Color(0xF2161616))
-                    .heightIn(max=272.dp).verticalScroll(rememberScrollState()).padding(horizontal=16.dp,vertical=8.dp),
+                    .heightIn(max=340.dp).verticalScroll(rememberScrollState()).padding(horizontal=16.dp,vertical=8.dp),
                     verticalArrangement=Arrangement.spacedBy(2.dp)) {
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                         Text("Camera settings",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Medium,modifier=Modifier.weight(1f))
@@ -650,20 +816,29 @@ class MainActivity : ComponentActivity() {
                         }
                     } else {
                         Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                            CameraChoice("Max resolution",maximumPhoto,canChange) { changePhotoQuality(true) }
-                            CameraChoice("Standard",!maximumPhoto,canChange) { changePhotoQuality(false) }
+                            CameraChoice("Auto max",maximumPhoto && !sensorPhoto,canChange) { changePhotoQuality(true) }
+                            CameraChoice("12 MP target",!maximumPhoto && !sensorPhoto,canChange) { changePhotoQuality(false) }
+                            photoCapabilities.native?.let { mode ->
+                                CameraChoice(megapixelLabel(mode.jpeg)+" sensor",sensorPhoto,canChange) { selectSensorPhoto() }
+                            }
+                        }
+                        Text("Reported JPEG max: "+megapixelLabel(photoCapabilities.largest)+". "+(if(photoCapabilities.native!=null) "Sensor mode: 4:3, 1×, flash off, auto exposure." else "Separate sensor mode unavailable on this lens."),color=Color(0xFFB0B0B0),fontSize=10.sp,maxLines=2)
+                        Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                            listOf("4:3","16:9","1:1","Full").forEach { ratio ->
+                                CameraChoice(ratio,frame==ratio,canChange) { if(ratio!="4:3") sensorPhoto=false;frame=ratio;focusPoint=null }
+                            }
                             CameraChoice(if(timer==0) "Timer off" else "Timer "+timer+"s",timer>0,canChange) { timer=when(timer){0->3;3->10;else->0} }
                         }
                     }
                     Row(verticalAlignment=Alignment.CenterVertically) {
                         Text(String.format(Locale.US,"%.1f×",zoom),modifier=Modifier.width(59.dp),color=Color.White,fontSize=13.sp)
-                        Slider(value=zoom.coerceIn(minZoom,maxZoom.coerceAtLeast(minZoom+.01f)),onValueChange={if(ready)controller.setZoomRatio(it)},
+                        Slider(value=zoom.coerceIn(minZoom,maxZoom.coerceAtLeast(minZoom+.01f)),onValueChange={if(ready){ zoomJob?.cancel(); sensorPhoto=false;controller.setZoomRatio(it) }},
                             valueRange=minZoom..maxZoom.coerceAtLeast(minZoom+.01f),enabled=ready && maxZoom>minZoom,modifier=Modifier.weight(1f).height(40.dp))
                     }
                     if(exposureMax>exposureMin) Row(verticalAlignment=Alignment.CenterVertically) {
-                        Text("EV "+exposure,modifier=Modifier.width(59.dp),color=Color.White,fontSize=13.sp)
+                        Text(String.format(Locale.US,"EV %+.1f",exposure*exposureStep),modifier=Modifier.width(59.dp),color=Color.White,fontSize=13.sp)
                         Slider(value=exposure.toFloat().coerceIn(exposureMin.toFloat(),exposureMax.toFloat()),onValueChange={
-                            exposure=it.toInt();controller.cameraControl?.setExposureCompensationIndex(exposure)
+                            sensorPhoto=false;setExposure(it.roundToInt())
                         },valueRange=exposureMin.toFloat()..exposureMax.toFloat(),enabled=canChange && !nightVideo,modifier=Modifier.weight(1f).height(40.dp))
                     }
                 }
@@ -694,11 +869,12 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 val shutterEnabled=ready && (recordingActive || (!captureBusy && count==0 && !nightRequestPending))
+                val shutterScale by animateFloatAsState(if(blink) .86f else 1f,tween(150),label="shutter press")
                 Box(Modifier.size(76.dp).border(2.dp,if(shutterEnabled) Color.White else Color.Gray,CircleShape)
                     .clip(CircleShape).semantics { contentDescription=if(recordingActive) "Stop recording" else if(video) "Record video" else "Take photo" }
                     .clickable(enabled=shutterEnabled){ controlsOpen=false; if(video) toggleRecording() else if(timer>0)count=timer else takePhoto() },
                     contentAlignment=Alignment.Center) {
-                    Box(Modifier.size(if(recordingActive) 30.dp else if(video) 58.dp else 64.dp)
+                    Box(Modifier.scale(shutterScale).size(if(recordingActive) 30.dp else if(video) 58.dp else 64.dp)
                         .background(if(video) Color(0xFFE73E43) else Color.White,if(recordingActive) RoundedCornerShape(6.dp) else CircleShape))
                     if(captureBusy) CircularProgressIndicator(modifier=Modifier.size(26.dp),color=Color.Black)
                 }
@@ -706,8 +882,7 @@ class MainActivity : ComponentActivity() {
                     CameraAction("flip","Switch camera",enabled=canChange) { switchCamera() }
                 }
             }
-            Text(message.trim(),color=Color(0xFFB0B0B0),fontSize=11.sp,maxLines=1,overflow=TextOverflow.Ellipsis,
-                modifier=Modifier.fillMaxWidth().height(21.dp).padding(horizontal=14.dp))
+            Spacer(Modifier.height(5.dp))
 
         }
     }
@@ -725,7 +900,8 @@ private fun CameraAction(kind: String, description: String, selected: Boolean = 
 private fun CameraMode(label: String, selected: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
     Column(modifier.height(43.dp).clickable(enabled=enabled,onClick=onClick),horizontalAlignment=Alignment.CenterHorizontally,
         verticalArrangement=Arrangement.Center) {
-        Text(label.uppercase(Locale.US),color=if(selected) Lime else if(enabled) Color(0xFFCCCCCC) else Color(0xFF777777),
+        val modeColor by animateColorAsState(if(selected) Lime else if(enabled) Color(0xFFCCCCCC) else Color(0xFF777777),label="mode color")
+        Text(label.uppercase(Locale.US),color=modeColor,
             fontSize=11.sp,fontWeight=if(selected) FontWeight.SemiBold else FontWeight.Normal,maxLines=1)
         Spacer(Modifier.height(5.dp))
         Box(Modifier.width(15.dp).height(2.dp).background(if(selected) Lime else Color.Transparent,RoundedCornerShape(1.dp)))
@@ -756,7 +932,11 @@ private fun CameraGlyph(kind: String, color: Color, modifier: Modifier = Modifie
         when(kind) {
             "chevron" -> shape(7f to 10f,12f to 15f,17f to 10f)
             "close" -> {line(6f,6f,18f,18f);line(6f,18f,18f,6f)}
-            "flash" -> shape(13f to 2f,5f to 13f,11f to 13f,10f to 22f,19f to 10f,13f to 10f,closed=true)
+            "flash","flashoff","flashauto" -> {
+                shape(13f to 2f,5f to 13f,11f to 13f,10f to 22f,19f to 10f,13f to 10f,closed=true)
+                if(kind=="flashoff") line(3f,3f,21f,21f)
+                if(kind=="flashauto") { shape(18f to 7f,20f to 2f,22f to 7f);line(18.8f,5f,21.2f,5f) }
+            }
             "torch" -> {shape(7f to 5f,17f to 5f,17f to 9f,14f to 13f,14f to 21f,10f to 21f,10f to 13f,7f to 9f,closed=true);line(7f,9f,17f,9f)}
             "grid" -> {shape(3f to 3f,21f to 3f,21f to 21f,3f to 21f,closed=true);line(9f,3f,9f,21f);line(15f,3f,15f,21f);line(3f,9f,21f,9f);line(3f,15f,21f,15f)}
             "tools" -> {line(3f,6f,21f,6f);line(3f,12f,21f,12f);line(3f,18f,21f,18f);listOf(8f to 6f,16f to 12f,10f to 18f).forEach { drawCircle(Color(0xFF080808),2.5f*w,p(it.first,it.second));drawCircle(color,2.5f*w,p(it.first,it.second),style=Stroke(1.5f*w)) }}

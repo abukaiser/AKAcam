@@ -1,5 +1,6 @@
 package com.abukaiser.akacam
 
+import android.util.Size
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
@@ -12,7 +13,8 @@ import kotlin.math.roundToInt
 internal fun photoResolution(maximum: Boolean): ResolutionSelector =
     ResolutionSelector.Builder()
         .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
-        .setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY)
+        .setResolutionStrategy(if (maximum) ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY else
+            ResolutionStrategy(Size(4000,3000), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
         .setAllowedResolutionMode(if (maximum)
             ResolutionSelector.PREFER_HIGHER_RESOLUTION_OVER_CAPTURE_RATE
         else ResolutionSelector.PREFER_CAPTURE_RATE_OVER_HIGHER_RESOLUTION)
