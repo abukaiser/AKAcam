@@ -129,7 +129,7 @@ internal class AppUpdates(private val activity:ComponentActivity) {
     var readyFile by mutableStateOf<File?>(null);private set
     private var downloadJob:Job?=null
 
-    fun setAutomatic(value:Boolean){automatic=value;prefs.edit().putBoolean("automatic",value).apply();if(value)checkAutomatically()}
+    fun changeAutomatic(value:Boolean){automatic=value;prefs.edit().putBoolean("automatic",value).apply();if(value)checkAutomatically()}
     fun checkAutomatically(){
         val now=System.currentTimeMillis()
         val last=prefs.getLong("lastCheck",0)
@@ -273,7 +273,7 @@ internal fun UpdateScreen(updates:AppUpdates,onClose:()->Unit) {
                                     Text("Check automatically",fontWeight=FontWeight.Medium)
                                     Text("Once a day when opened; never downloads without approval.",color=Color.LightGray,fontSize=13.sp)
                                 }
-                                Switch(checked=updates.automatic,onCheckedChange=updates::setAutomatic)
+                                Switch(checked=updates.automatic,onCheckedChange=updates::changeAutomatic)
                             }
                             HorizontalDivider(color=Color(0xFF303030))
                             UpdateRow("≡","Version history","Changes in published releases",gold){showHistory=true;if(updates.history.isEmpty())updates.check()}
