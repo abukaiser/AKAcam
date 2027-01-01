@@ -1,4 +1,4 @@
-# AKAcam — cloud development preview (0.3.0)
+# AKAcam — cloud development preview (0.3.1)
 
 An original professional Android camera app by Abu Kaiser. This repository contains the development previews, not a complete production release.
 
@@ -19,7 +19,7 @@ An original professional Android camera app by Abu Kaiser. This repository conta
 - Front/rear switching, flash modes, torch, pinch/slider zoom, tap autofocus and exposure compensation, as supported by the device.
 - Photo countdown and grid; gallery of captures with image and video playback.
 - Optional microphone permission; no audio when permission is unavailable.
-- Original charcoal and lime interface, temporary vector launcher icon.
+- Original charcoal and lime interface; v0.3.1 replaces the temporary icon with Abu Kaiser's supplied logo.
 - Media stays on the device. No account, backend, tracking or automatic upload.
 
 ## Milestone 2 — Pro camera (v0.2.0)
@@ -38,6 +38,10 @@ An original professional Android camera app by Abu Kaiser. This repository conta
 - Filtered output is a newly encoded JPEG, capped at 4096 pixels on the long edge to manage memory, with original orientation applied at decoding. Original-mode and OEM extension captures do not use the filter export path. Filtered exports do not preserve every original EXIF field.
 - Low-light lift and Soft tone are general color transformations, not computational night capture or facial retouching. Actual Night, Portrait and Beauty require OEM support.
 - Unit tests check interpolation/clamping of filter presets and export image dimensions.
+
+## Branding (v0.3.1)
+
+The supplied silver folded-A and pastel camera artwork is used as the launcher icon and camera-screen logo. The launcher asset is a 512 × 512 WebP conversion of the provided square image; Android launcher masks may change the visible outline.
 
 ## Full requested scope
 

@@ -25,6 +25,7 @@ import androidx.camera.view.LifecycleCameraController
 import androidx.camera.view.PreviewView
 import androidx.camera.view.video.AudioConfig
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -45,6 +46,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.delay
@@ -271,6 +273,9 @@ class MainActivity : ComponentActivity() {
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween) {
+                Image(painter = painterResource(R.mipmap.akacam_logo), contentDescription = "AKAcam logo",
+                    modifier = Modifier.size(36.dp).clip(RoundedCornerShape(8.dp)))
+                Spacer(Modifier.width(8.dp))
                 Text("AKA", color = Lime, fontWeight = FontWeight.Black, style = MaterialTheme.typography.headlineSmall)
                 Text("cam", color = Color.White, fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
