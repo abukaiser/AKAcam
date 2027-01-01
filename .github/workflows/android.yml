@@ -1,0 +1,53 @@
+name: Android APK
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: gradle --no-daemon :app:assembleDebug :app:lintDebug :app:testDebugUnitTest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AKAcam-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+  release:
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: AKAcam-debug
+      - name: Publish test APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mv app-debug.apk AKAcam-debug.apk
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            TAG="$GITHUB_REF_NAME"
+          else
+            TAG="preview-$GITHUB_RUN_NUMBER"
+          fi
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" AKAcam-debug.apk --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" AKAcam-debug.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "AKAcam $TAG" --notes "Debug-signed preview for device testing. Not production signed." --prerelease
+          fi
