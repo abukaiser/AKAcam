@@ -155,3 +155,8 @@ The update checker, downloads, release history and sharing now use the public `a
 
 - Correct dark-mode contrast in the Updates screen: white headings, readable row labels, gold automatic-check toggle and readable download confirmation. Shorter description on small screens.
 - Increment the Android version code so v0.9.1 can discover and install this signed update from the dedicated `AKAcam-realease` repository. Camera features and signing key are unchanged. On-device installation remains to be tested.
+
+## v0.9.3 — reliable update discovery
+
+- Read the public `updates.json` index from `AKAcam-realease` via GitHub raw content first; fall back to the releases API if the index is unavailable or invalid. The mirror workflow refreshes metadata only after the signed APK is available in the distribution repository. No GitHub login or API token on the phone.
+- Show a direct official releases browser link for network failures. Existing SHA-256, APK package, version code and signing-certificate verification remain unchanged. Android 10 minimum and permanent signing remain unchanged. The old v0.9.1 updater cannot use the new index, so install this signed fix manually once before testing another in-app upgrade.

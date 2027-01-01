@@ -35,6 +35,7 @@ import java.util.Locale
 
 private const val REPOSITORY = "abukaiser/AKAcam-realease"
 private const val RELEASES = "https://github.com/$REPOSITORY/releases"
+private const val INDEX = "https://raw.githubusercontent.com/$REPOSITORY/main/updates.json"
 private const val API = "https://api.github.com/repos/$REPOSITORY/releases?per_page=30"
 private const val APK = "AKAcam-release.apk"
 private const val LIMIT = 200L*1024*1024
@@ -61,7 +62,7 @@ internal fun selectAppUpdate(releases:List<AppRelease>,installed:Long):AppReleas
 
 private fun digestHex(bytes:ByteArray)=bytes.joinToString(""){String.format(Locale.US,"%02x",it.toInt() and 255)}
 private fun trusted(url:URL):Boolean = url.protocol=="https" && url.port in listOf(-1,443) && url.userInfo==null &&
-    url.host.lowercase(Locale.US) in setOf("api.github.com","github.com","release-assets.githubusercontent.com","objects.githubusercontent.com","github-releases.githubusercontent.com")
+    url.host.lowercase(Locale.US) in setOf("api.github.com","raw.githubusercontent.com","github.com","release-assets.githubusercontent.com","objects.githubusercontent.com","github-releases.githubusercontent.com")
 
 private fun connect(address:String):HttpURLConnection {
     var url=URL(address)
@@ -70,7 +71,8 @@ private fun connect(address:String):HttpURLConnection {
         val c=url.openConnection() as HttpURLConnection
         c.instanceFollowRedirects=false;c.connectTimeout=15000;c.readTimeout=20000
         c.setRequestProperty("User-Agent","AKAcam-Update")
-        c.setRequestProperty("Accept",if(url.host=="api.github.com")"application/vnd.github+json" else "application/octet-stream")
+        c.setRequestProperty("Accept",when(url.host){"api.github.com"->"application/vnd.github+json";"raw.githubusercontent.com"->"application/json, text/plain";else->"application/octet-stream"})
+        if(url.host in setOf("api.github.com","raw.githubusercontent.com")){c.useCaches=false;c.setRequestProperty("Cache-Control","no-cache")}
         try {
             val status=c.responseCode
             if(status in listOf(301,302,303,307,308)){
@@ -86,7 +88,17 @@ private fun connect(address:String):HttpURLConnection {
 }
 
 private suspend fun loadReleases():List<AppRelease> = withContext(Dispatchers.IO) {
-    val c=connect(API)
+    try {
+        fetchReleaseList(INDEX)
+    }catch(e:CancellationException){throw e}
+    catch(indexError:Exception){
+        try {fetchReleaseList(API)}catch(e:CancellationException){throw e}
+        catch(apiError:Exception){error("Update service unavailable. Index: ${indexError.localizedMessage}; API: ${apiError.localizedMessage}. Open releases in your browser.")}
+    }
+}
+
+private suspend fun fetchReleaseList(address:String):List<AppRelease> = coroutineScope {
+    val c=connect(address)
     try {
         val bytes=java.io.ByteArrayOutputStream()
         c.inputStream.use { input->
@@ -94,7 +106,7 @@ private suspend fun loadReleases():List<AppRelease> = withContext(Dispatchers.IO
             while(true){ensureActive();val n=input.read(buf);if(n<0)break;check(bytes.size()+n<=2_000_000){"Release list too large"};bytes.write(buf,0,n)}
         }
         val array=JSONArray(bytes.toString("UTF-8"))
-        buildList {
+        val releases=buildList {
             for(i in 0 until array.length()){
                 val item=array.optJSONObject(i) ?: continue
                 val tag=item.optString("tag_name")
@@ -110,6 +122,8 @@ private suspend fun loadReleases():List<AppRelease> = withContext(Dispatchers.IO
                 add(AppRelease(tag,item.optString("name",tag),marker.replace(body,"").trim(),parseUpdateMetadata(body),size,size in 1..LIMIT))
             }
         }
+        check(releases.any{it.apkReady && it.meta!=null}){"No verified release metadata returned"}
+        releases
     }finally{c.disconnect()}
 }
 
@@ -231,6 +245,7 @@ internal class AppUpdates(private val activity:ComponentActivity) {
         val link=available?.link ?: RELEASES
         activity.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,"Download AKAcam: $link"),"Share AKAcam"))
     }
+    fun openReleases(){activity.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(RELEASES)))}
     fun openHistory(){activity.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/abukaiser/AKAcam#readme")))}
     fun openRelease(release:AppRelease){activity.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(release.link)))}
 }
@@ -283,6 +298,7 @@ internal fun UpdateScreen(updates:AppUpdates,onClose:()->Unit) {
                     }
                     Spacer(Modifier.height(20.dp))
                     Text(updates.status,color=Color.LightGray,fontSize=14.sp)
+                    TextButton(onClick=updates::openReleases){Text("Open official releases in browser",color=gold)}
                     val available=updates.available
                     if(available!=null){
                         Spacer(Modifier.height(12.dp))
