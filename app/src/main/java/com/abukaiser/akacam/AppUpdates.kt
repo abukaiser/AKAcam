@@ -33,7 +33,7 @@ import java.net.URL
 import java.security.MessageDigest
 import java.util.Locale
 
-private const val REPOSITORY = "abukaiser/AKAcam"
+private const val REPOSITORY = "abukaiser/AKAcam-realease"
 private const val RELEASES = "https://github.com/$REPOSITORY/releases"
 private const val API = "https://api.github.com/repos/$REPOSITORY/releases?per_page=30"
 private const val APK = "AKAcam-release.apk"
@@ -231,7 +231,7 @@ internal class AppUpdates(private val activity:ComponentActivity) {
         val link=available?.link ?: RELEASES
         activity.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,"Download AKAcam: $link"),"Share AKAcam"))
     }
-    fun openHistory(){activity.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/$REPOSITORY#readme")))}
+    fun openHistory(){activity.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/abukaiser/AKAcam#readme")))}
     fun openRelease(release:AppRelease){activity.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(release.link)))}
 }
 

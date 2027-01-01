@@ -146,3 +146,7 @@ Open Modes → Super Res, or photo settings → Super Resolution. Select 25, 50 
 - Camera three-dot menu → Updates, with manual checks, optional daily foreground checks, release history and sharing. Automatic checks only retrieve metadata; the user approves downloading and Android installation separately.
 - Public GitHub releases include metadata generated from the signed APK's actual version and SHA-256. Update selection compares Android version codes, supports signed previews, rejects downgrades and verifies size, SHA-256, package name, version and the installed signing certificate before handing a private FileProvider URI to Android's installer.
 - On Android 10+, allow app installs from AKAcam when prompted, then return and tap Install update. No silent installation. Existing photos and settings are retained with matching signatures. The first updater-enabled build must be installed manually; previous releases without metadata appear in history but are not eligible for in-app installation.
+
+## v0.9.1 — dedicated APK distribution repository
+
+The update checker, downloads, release history and sharing now use the public `abukaiser/AKAcam-realease` repository. The full source changelog remains in `abukaiser/AKAcam`. Signed APK distribution must be synchronized to the dedicated repository before in-app updates can become available there.
