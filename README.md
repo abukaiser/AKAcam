@@ -171,3 +171,8 @@ The update checker, downloads, release history and sharing now use the public `a
 - Fixed header and action footer with Android safe-drawing insets keep download, cancel and install actions above the system navigation area. Only the middle content scrolls.
 - Show available signed release first, compact settings rows and collapsed release notes with expand/collapse and a full release link. Gold primary actions, download progress percentage and explicit verification status.
 - Preserve confirmation, SHA-256, package/version and permanent signing-certificate verification. No camera changes or new permissions. Android 10 minimum unchanged. Phone layout and end-to-end upgrade require physical-device testing.
+
+## v0.9.6 — download and install test
+
+- Signed test update for v0.9.5 on the TECNO Camon 30: check, download, verify and install from within AKAcam.
+- Android version code 21. No changes to the updater, camera features, permissions, minimum Android version or permanent signing key.
