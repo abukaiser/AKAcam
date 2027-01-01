@@ -397,7 +397,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun setExposure(value: Int) {
+    private fun applyExposureIndex(value: Int) {
         if(!ready || captureBusy || nightVideo || exposureMax <= exposureMin) return
         val index=value.coerceIn(exposureMin,exposureMax)
         if(index==exposure) return
@@ -428,7 +428,7 @@ class MainActivity : ComponentActivity() {
         frame="4:3"
         zoomJob?.cancel()
         controller.setZoomRatio(1f.coerceIn(minZoom,maxZoom))
-        setExposure(0)
+        applyExposureIndex(0)
         flash=ImageCapture.FLASH_MODE_OFF
         controller.imageCaptureFlashMode=flash
         if(torch) controller.enableTorch(false)
@@ -751,9 +751,9 @@ class MainActivity : ComponentActivity() {
                                 Column(Modifier.offset(x=side,y=(top-26.dp).coerceIn(0.dp,(maxHeight-104.dp).coerceAtLeast(0.dp)))
                                     .width(42.dp).background(Color.Black.copy(alpha=.65f),RoundedCornerShape(9.dp)).padding(vertical=2.dp),
                                     horizontalAlignment=Alignment.CenterHorizontally) {
-                                    Text("+",color=Lime,fontSize=20.sp,modifier=Modifier.clickable { sensorPhoto=false; setExposure(exposure+1); focusToken++ }.padding(7.dp))
+                                    Text("+",color=Lime,fontSize=20.sp,modifier=Modifier.clickable { sensorPhoto=false; applyExposureIndex(exposure+1); focusToken++ }.padding(7.dp))
                                     Text(String.format(Locale.US,"%+.1f", exposure*exposureStep),color=Color.White,fontSize=10.sp,maxLines=1)
-                                    Text("−",color=Lime,fontSize=20.sp,modifier=Modifier.clickable { sensorPhoto=false; setExposure(exposure-1); focusToken++ }.padding(7.dp))
+                                    Text("−",color=Lime,fontSize=20.sp,modifier=Modifier.clickable { sensorPhoto=false; applyExposureIndex(exposure-1); focusToken++ }.padding(7.dp))
                                 }
                             }
                         }
@@ -835,7 +835,7 @@ class MainActivity : ComponentActivity() {
                     if(exposureMax>exposureMin) Row(verticalAlignment=Alignment.CenterVertically) {
                         Text(String.format(Locale.US,"EV %+.1f",exposure*exposureStep),modifier=Modifier.width(59.dp),color=Color.White,fontSize=13.sp)
                         Slider(value=exposure.toFloat().coerceIn(exposureMin.toFloat(),exposureMax.toFloat()),onValueChange={
-                            sensorPhoto=false;setExposure(it.roundToInt())
+                            sensorPhoto=false;applyExposureIndex(it.roundToInt())
                         },valueRange=exposureMin.toFloat()..exposureMax.toFloat(),enabled=canChange && !nightVideo,modifier=Modifier.weight(1f).height(40.dp))
                     }
                 }
