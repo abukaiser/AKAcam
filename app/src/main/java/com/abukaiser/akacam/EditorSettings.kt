@@ -27,3 +27,16 @@ internal fun validTrim(durationMs:Long, startMs:Long, endMs:Long):TrimWindow {
     val start = startMs.coerceIn(0,durationMs-minimum)
     return TrimWindow(start,endMs.coerceIn(start+minimum,durationMs))
 }
+
+internal fun positionedCrop(width:Int,height:Int,ratio:Double?,x:Float,y:Float):CropBounds {
+    val center=centerCrop(width,height,ratio)
+    return center.copy(x=((width-center.width)*(x.coerceIn(-1f,1f)+1f)/2).roundToInt(),
+        y=((height-center.height)*(y.coerceIn(-1f,1f)+1f)/2).roundToInt())
+}
+
+// Null means retain source size. Even height respects common encoder alignment.
+internal fun limitedVideoHeight(width:Int,height:Int,maxEdge:Int):Int? {
+    if(width<=0 || height<=0 || maxEdge<=0 || maxOf(width,height)<=maxEdge) return null
+    val target=(height.toDouble()*maxEdge/maxOf(width,height)).toInt().coerceAtLeast(2)
+    return (target/2*2).coerceAtLeast(2)
+}

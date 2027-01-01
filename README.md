@@ -1,4 +1,4 @@
-# AKAcam — cloud development preview (0.5.0)
+# AKAcam — cloud development preview (0.5.1)
 
 An original professional Android camera app by Abu Kaiser. This repository contains the development previews, not a complete production release.
 
@@ -104,3 +104,9 @@ The launcher now uses an adaptive icon with a white background and the original 
 - Night shortcut opens native Night where advertised. Otherwise Night Assist requests a high-quality JPEG, preserves the original and creates a separate shadow-enhanced, edge-aware denoised copy (long edge limited to 4096 px for memory). Night Assist is single-frame software processing, not native multi-frame fusion, infrared, or detail reconstruction. Android 12+ may show a brighter preview; hardware low-light boost is attempted only where exposed on Android 15+. Native Night and other OEM modes control their own available resolution.
 - Video Tools includes Night video: hardware low-light boost when supported, otherwise exposure-compensation assist where supported. Higher exposure can increase noise/motion blur; no promise of enhanced footage in total darkness. Torch and low-light boost are not used together.
 - Android 10 (API 29) remains the minimum, including older device fallback; the Tecno Camon 30, other devices, output resolution and upgrade behavior require physical testing. The same signing key and application ID are retained.
+
+## Advanced media editor (v0.5.1)
+
+- Photo: exposure, brightness, contrast, saturation, warmth, tint, highlights, shadows, sharpening and vignette, original/edited comparison, movable crop, filters, 90-degree rotation and mirror. Watermark position, size and opacity are adjustable. Export 2048/3072/4096-pixel maximum long edge and JPEG quality 85–100; never upscale. Original files are untouched. High-resolution export depends on device memory.
+- Video: trim, speed presets (0.5× to 2×), synchronized audio speed processing when audio is retained, mute, rotate and mirror, brightness/contrast/saturation, centered custom title, and source/HD/FHD/4K maximum output size (no upscaling). Playback previews trim, speed and mute; color, title, rotation, mirror and resolution are export effects. H.264/AAC MP4 only. No multi-track timeline, transitions, object removal or AI retouching.
+- Unit tests cover crop position and no-upscale export dimensions. Physical playback, audio synchronization, codec/export performance and editor layout on older devices must be checked on an Android phone.
