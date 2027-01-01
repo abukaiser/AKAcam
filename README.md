@@ -165,3 +165,9 @@ The update checker, downloads, release history and sharing now use the public `a
 
 - Version 0.9.3 successfully checked for updates on the owner's TECNO Camon 30. This version increments the Android version code to 19 for a full in-app download, verification and installation test from the `AKAcam-realease` distribution repository.
 - No changes to camera features, permissions, application ID, update verification, minimum SDK or permanent signing key. Physical download and installation testing remains pending.
+
+## v0.9.5 — accessible update controls
+
+- Fixed header and action footer with Android safe-drawing insets keep download, cancel and install actions above the system navigation area. Only the middle content scrolls.
+- Show available signed release first, compact settings rows and collapsed release notes with expand/collapse and a full release link. Gold primary actions, download progress percentage and explicit verification status.
+- Preserve confirmation, SHA-256, package/version and permanent signing-certificate verification. No camera changes or new permissions. Android 10 minimum unchanged. Phone layout and end-to-end upgrade require physical-device testing.

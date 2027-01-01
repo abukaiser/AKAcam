@@ -160,7 +160,7 @@ internal class AppUpdates(private val activity:ComponentActivity) {
                 val next=selectAppUpdate(releases,currentCode)
                 if(available?.meta!=next?.meta){readyFile?.delete();readyFile=null}
                 available=next
-                status=if(next!=null)"Version ${next.meta!!.version} is available." else "You have the latest published update."
+                status=if(readyFile!=null)"Verified download ready. Tap Install update." else if(next!=null)"Version ${next.meta!!.version} is available." else "You have the latest published update."
             } catch(e:CancellationException){throw e}
             catch(e:Exception){status="Check failed. ${e.localizedMessage ?: "Try again later."}"}
             finally{checking=false}
@@ -209,6 +209,7 @@ internal class AppUpdates(private val activity:ComponentActivity) {
                                 if(p!=progress)withContext(Dispatchers.Main){progress=p.coerceIn(0,99)}
                             }
                         }}
+                        withContext(Dispatchers.Main){progress=100;status="Verifying APK signature and checksum…"}
                         check(total==expected && digestHex(md.digest())==meta.hash){"APK checksum mismatch"}
                         verify(partial,next)
                         check(partial.renameTo(destination)){"Unable to prepare APK"}
@@ -254,66 +255,102 @@ internal class AppUpdates(private val activity:ComponentActivity) {
 internal fun UpdateScreen(updates:AppUpdates,onClose:()->Unit) {
     var showHistory by remember{mutableStateOf(false)}
     var confirm by remember{mutableStateOf(false)}
+    val available=updates.available
+    var notesExpanded by remember(available?.meta?.code){mutableStateOf(false)}
     val gold=Color(0xFFE4C28A)
-    Dialog(onDismissRequest=onClose,properties=DialogProperties(usePlatformDefaultWidth=false)) {
-        Surface(modifier=Modifier.fillMaxSize(),color=Color(0xFF0C0C0C),contentColor=Color.White) {
-            Column(Modifier.fillMaxSize().systemBarsPadding().padding(16.dp).verticalScroll(rememberScrollState())) {
-                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+    val bg=Color(0xFF0C0C0C)
+    val panel=Color(0xFF1A1A1A)
+    val scroll=rememberScrollState()
+    LaunchedEffect(showHistory){scroll.scrollTo(0)}
+    Dialog(onDismissRequest=onClose,properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
+        Surface(modifier=Modifier.fillMaxSize(),color=bg,contentColor=Color.White) {
+            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                // Fixed header and action footer; only the middle content scrolls.
+                Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
                     TextButton(onClick={if(showHistory)showHistory=false else onClose()}){Text("‹ Back",color=gold)}
-                    Text(if(showHistory)"Version history" else "Updates",color=Color.White,fontSize=22.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
-                    if(updates.checking) CircularProgressIndicator(Modifier.size(20.dp),strokeWidth=2.dp,color=gold)
+                    Text(if(showHistory)"Version history" else "Updates",color=Color.White,fontSize=21.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
+                    if(updates.checking) CircularProgressIndicator(Modifier.padding(end=12.dp).size(20.dp),strokeWidth=2.dp,color=gold)
                 }
-                Spacer(Modifier.height(12.dp))
-                if(showHistory){
-                    Text("Published signed releases",color=Color.LightGray)
-                    if(updates.history.isEmpty())TextButton(onClick={updates.check()},enabled=!updates.checking){Text("Load releases")}
-                    updates.history.forEach{release->
-                        Column(Modifier.fillMaxWidth().padding(vertical=9.dp)){
-                            Text(release.meta?.let{"Version ${it.version} · ${release.tag}"} ?: release.title,color=gold,fontWeight=FontWeight.Medium)
-                            Text(release.body.ifBlank{"See release details."}.take(1000),fontSize=13.sp,color=Color.LightGray)
-                            TextButton(onClick={updates.openRelease(release)}){Text("View on GitHub")}
-                            HorizontalDivider(color=Color(0xFF303030))
-                        }
-                    }
-                    TextButton(onClick={updates.openHistory()}){Text("Full changelog on GitHub")}
-                } else {
-                    Surface(shape=RoundedCornerShape(16.dp),color=Color(0xFF1A1A1A),contentColor=Color.White){
-                        Column {
-                            UpdateRow("↻","Check for updates","Installed version ${updates.currentVersion}",gold,enabled=!updates.checking && updates.progress<0){updates.check()}
-                            HorizontalDivider(color=Color(0xFF303030))
-                            Row(Modifier.fillMaxWidth().padding(16.dp),verticalAlignment=Alignment.CenterVertically){
-                                Box(Modifier.size(40.dp).background(Color(0xFF332D24),RoundedCornerShape(12.dp)),contentAlignment=Alignment.Center){Text("◷",fontSize=23.sp,color=gold)}
-                                Spacer(Modifier.width(12.dp))
-                                Column(Modifier.weight(1f)){
-                                    Text("Check automatically",color=Color.White,fontWeight=FontWeight.Medium)
-                                    Text("Daily on app launch. Downloads require approval.",color=Color.LightGray,fontSize=13.sp)
-                                }
-                                Switch(checked=updates.automatic,onCheckedChange=updates::changeAutomatic,colors=SwitchDefaults.colors(checkedThumbColor=Color(0xFF211B12),checkedTrackColor=gold,uncheckedThumbColor=Color(0xFFC7C7C7),uncheckedTrackColor=Color(0xFF333333)))
+                HorizontalDivider(color=Color(0xFF303030))
+                Column(
+                    Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(horizontal=16.dp,vertical=12.dp),
+                    verticalArrangement=Arrangement.spacedBy(12.dp)
+                ){
+                    if(showHistory){
+                        Text("Published signed releases",color=Color.LightGray,fontSize=14.sp)
+                        if(updates.history.isEmpty())TextButton(onClick={updates.check()},enabled=!updates.checking){Text("Load releases",color=gold)}
+                        updates.history.forEach{release->
+                            Column(Modifier.fillMaxWidth().padding(vertical=4.dp)){
+                                Text(release.meta?.let{"Version ${it.version} · ${release.tag}"} ?: release.title,color=gold,fontWeight=FontWeight.Medium)
+                                Spacer(Modifier.height(6.dp))
+                                Text(release.body.ifBlank{"See release details."}.take(1000),fontSize=13.sp,color=Color.LightGray)
+                                TextButton(onClick={updates.openRelease(release)}){Text("View on GitHub",color=gold)}
+                                HorizontalDivider(color=Color(0xFF303030))
                             }
-                            HorizontalDivider(color=Color(0xFF303030))
-                            UpdateRow("≡","Version history","Changes in published releases",gold){showHistory=true;if(updates.history.isEmpty())updates.check()}
-                            HorizontalDivider(color=Color(0xFF303030))
-                            UpdateRow("↗","Send the app","Share the official download link",gold){updates.share()}
                         }
+                        TextButton(onClick={updates.openHistory()}){Text("Full changelog on GitHub",color=gold)}
+                    } else {
+                        if(available!=null){
+                            Surface(shape=RoundedCornerShape(16.dp),color=panel,contentColor=Color.White){
+                                Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                                    Text("Update available",fontSize=13.sp,color=gold,fontWeight=FontWeight.Medium)
+                                    Text("Version ${available.meta!!.version}",fontSize=22.sp,fontWeight=FontWeight.SemiBold,color=Color.White)
+                                    Text("${String.format(Locale.US,"%.1f",available.size/1_000_000.0)} MB · Signed APK",fontSize=13.sp,color=Color.LightGray)
+                                    HorizontalDivider(color=Color(0xFF303030))
+                                    Text("What's new",fontSize=15.sp,fontWeight=FontWeight.Medium,color=Color.White)
+                                    Text(available.body.ifBlank{"See the official release details."}.take(8000),fontSize=13.sp,color=Color.LightGray,maxLines=if(notesExpanded)Int.MAX_VALUE else 3,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                    TextButton(onClick={notesExpanded=!notesExpanded}){Text(if(notesExpanded)"Show less" else "Read release notes",color=gold)}
+                                    if(notesExpanded)TextButton(onClick={updates.openRelease(available)}){Text("View full release on GitHub",color=gold)}
+                                }
+                            }
+                        }
+                        Surface(shape=RoundedCornerShape(16.dp),color=panel,contentColor=Color.White){
+                            Column {
+                                UpdateRow("↻","Check for updates","Installed version ${updates.currentVersion}",gold,enabled=!updates.checking && updates.progress<0){updates.check()}
+                                HorizontalDivider(color=Color(0xFF303030))
+                                Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically){
+                                    Box(Modifier.size(40.dp).background(Color(0xFF332D24),RoundedCornerShape(12.dp)),contentAlignment=Alignment.Center){Text("◷",fontSize=23.sp,color=gold)}
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)){
+                                        Text("Check automatically",color=Color.White,fontSize=16.sp,fontWeight=FontWeight.Medium)
+                                        Text("Daily on launch. Ask before downloading.",color=Color.LightGray,fontSize=12.sp)
+                                    }
+                                    Spacer(Modifier.width(4.dp))
+                                    Switch(checked=updates.automatic,onCheckedChange=updates::changeAutomatic,colors=SwitchDefaults.colors(checkedThumbColor=Color(0xFF211B12),checkedTrackColor=gold,uncheckedThumbColor=Color(0xFFC7C7C7),uncheckedTrackColor=Color(0xFF333333)))
+                                }
+                                HorizontalDivider(color=Color(0xFF303030))
+                                UpdateRow("≡","Version history","Changes in published releases",gold){showHistory=true;if(updates.history.isEmpty())updates.check()}
+                                HorizontalDivider(color=Color(0xFF303030))
+                                UpdateRow("↗","Send the app","Share the official download link",gold){updates.share()}
+                            }
+                        }
+                        if(available==null)Text(updates.status,color=Color.LightGray,fontSize=14.sp)
+                        TextButton(onClick=updates::openReleases){Text("Open official releases in browser",color=gold)}
                     }
-                    Spacer(Modifier.height(20.dp))
-                    Text(updates.status,color=Color.LightGray,fontSize=14.sp)
-                    TextButton(onClick=updates::openReleases){Text("Open official releases in browser",color=gold)}
-                    val available=updates.available
-                    if(available!=null){
-                        Spacer(Modifier.height(12.dp))
-                        Text("Version ${available.meta!!.version} · ${String.format(Locale.US,"%.1f",available.size/1_000_000.0)} MB",color=gold,fontWeight=FontWeight.SemiBold)
-                        Text(available.body.take(800),fontSize=13.sp,color=Color.LightGray)
-                    }
-                    if(updates.progress>=0){
-                        Spacer(Modifier.height(10.dp))
-                        LinearProgressIndicator(progress={updates.progress/100f},modifier=Modifier.fillMaxWidth(),color=gold)
-                        Text("${updates.progress}%",color=Color.White)
-                        TextButton(onClick=updates::cancel){Text("Cancel download")}
-                    } else if(updates.readyFile!=null){
-                        Button(onClick=updates::install,modifier=Modifier.fillMaxWidth()){Text("Install update")}
-                    } else if(available!=null){
-                        Button(onClick={confirm=true},enabled=!updates.checking,modifier=Modifier.fillMaxWidth()){Text("Download update")}
+                }
+                if(!showHistory && (available!=null || updates.progress>=0 || updates.readyFile!=null)){
+                    HorizontalDivider(color=Color(0xFF303030))
+                    Surface(color=panel,contentColor=Color.White){
+                        Column(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=10.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                            Text(updates.status,color=Color.LightGray,fontSize=12.sp,maxLines=3,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            if(updates.progress>=0){
+                                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                                    LinearProgressIndicator(progress={updates.progress/100f},modifier=Modifier.weight(1f).height(6.dp),color=gold)
+                                    Spacer(Modifier.width(12.dp))
+                                    Text("${updates.progress}%",fontSize=14.sp,fontWeight=FontWeight.SemiBold,color=gold)
+                                }
+                                OutlinedButton(onClick=updates::cancel,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),colors=ButtonDefaults.outlinedButtonColors(contentColor=gold)){Text("Cancel download")}
+                            }else{
+                                val installReady=updates.readyFile!=null
+                                Button(
+                                    onClick={if(installReady)updates.install() else confirm=true},
+                                    enabled=!updates.checking && available!=null,
+                                    modifier=Modifier.fillMaxWidth().heightIn(min=52.dp),
+                                    shape=RoundedCornerShape(14.dp),
+                                    colors=ButtonDefaults.buttonColors(containerColor=gold,contentColor=Color(0xFF211B12),disabledContainerColor=Color(0xFF38332A),disabledContentColor=Color(0xFFB0B0B0))
+                                ){Text(if(installReady)"Install update" else "Download update",fontSize=16.sp,fontWeight=FontWeight.SemiBold)}
+                            }
+                        }
                     }
                 }
             }
@@ -327,10 +364,10 @@ internal fun UpdateScreen(updates:AppUpdates,onClose:()->Unit) {
 
 @Composable
 private fun UpdateRow(symbol:String,title:String,subtitle:String,gold:Color,enabled:Boolean=true,onClick:()->Unit){
-    Row(Modifier.fillMaxWidth().clickable(enabled=enabled,onClick=onClick).padding(16.dp),verticalAlignment=Alignment.CenterVertically){
+    Row(Modifier.fillMaxWidth().clickable(enabled=enabled,onClick=onClick).padding(12.dp),verticalAlignment=Alignment.CenterVertically){
         Box(Modifier.size(40.dp).background(Color(0xFF332D24),RoundedCornerShape(12.dp)),contentAlignment=Alignment.Center){Text(symbol,fontSize=24.sp,color=gold)}
         Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)){Text(title,color=if(enabled)Color.White else Color(0xFFB0B0B0),fontWeight=FontWeight.Medium);Text(subtitle,fontSize=13.sp,color=Color.LightGray)}
+        Column(Modifier.weight(1f)){Text(title,color=if(enabled)Color.White else Color(0xFFB0B0B0),fontWeight=FontWeight.Medium,fontSize=16.sp);Text(subtitle,fontSize=12.sp,color=Color.LightGray)}
         Text("›",fontSize=26.sp,color=Color.LightGray)
     }
 }
