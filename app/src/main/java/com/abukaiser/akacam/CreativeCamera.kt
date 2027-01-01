@@ -47,6 +47,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -61,10 +62,14 @@ private val Panel = Color(0xFF181818)
 private enum class CreativeMode(val label: String, val extension: Int?) {
     FILTERS("Filters", null),
     PORTRAIT("Portrait", ExtensionMode.BOKEH),
-    NIGHT("Night", ExtensionMode.NIGHT),
-    NIGHT_ASSIST("Night Assist", null),
+    NIGHT("Night Auto", ExtensionMode.NIGHT),
+    NIGHT_ASSIST("Night Stack", null),
+    NIGHT_ULTRA("Night Ultra", null),
+    NIGHT_TRIPOD("Tripod", null),
     BEAUTY("Beauty", ExtensionMode.FACE_RETOUCH),
-    HDR("HDR", ExtensionMode.HDR)
+    HDR("HDR", ExtensionMode.HDR);
+    val stack: Boolean get() = this==NIGHT_ASSIST || this==NIGHT_ULTRA || this==NIGHT_TRIPOD
+    val night: Boolean get() = stack || this==NIGHT
 }
 
 private fun photoValues(name: String, pending: Boolean = false) = ContentValues().apply {
@@ -109,7 +114,7 @@ private fun saveFilteredPhoto(activity: ComponentActivity, file: File, name: Str
 
 @Composable
 internal fun CreativeCameraScreen(activity: ComponentActivity, initialFront: Boolean, initialNight: Boolean = false,
-                                  onBack: () -> Unit, onSaved: (Uri) -> Unit) {
+                                  onBack: () -> Unit, onSaved: (Uri) -> Unit, onNightPro: (Boolean) -> Unit) {
     val executor = remember { ContextCompat.getMainExecutor(activity) }
     val scope = rememberCoroutineScope()
     val view = remember { PreviewView(activity).apply {
@@ -118,7 +123,7 @@ internal fun CreativeCameraScreen(activity: ComponentActivity, initialFront: Boo
     } }
     var front by remember { mutableStateOf(initialFront) }
     var mode by remember { mutableStateOf(if (initialNight) CreativeMode.NIGHT else CreativeMode.FILTERS) }
-    var supported by remember { mutableStateOf(setOf(CreativeMode.FILTERS,CreativeMode.NIGHT_ASSIST)) }
+    var supported by remember { mutableStateOf(setOf(CreativeMode.FILTERS,CreativeMode.NIGHT_ASSIST,CreativeMode.NIGHT_ULTRA,CreativeMode.NIGHT_TRIPOD)) }
     var boost by remember { mutableStateOf(false) }
     var preferHighResolution by remember { mutableStateOf(true) }
     var filter by remember { mutableStateOf(PhotoFilter.ORIGINAL) }
@@ -178,7 +183,7 @@ internal fun CreativeCameraScreen(activity: ComponentActivity, initialFront: Boo
                         val preview = Preview.Builder().build().also { it.setSurfaceProvider(view.surfaceProvider) }
                         val builder = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
                             .setJpegQuality(100).setTargetRotation(view.display?.rotation ?: Surface.ROTATION_0)
-                        if (extension == null && preferHighResolution) builder.setResolutionSelector(photoResolution(true))
+                        if (extension == null && preferHighResolution) builder.setResolutionSelector(photoResolution(!mode.stack))
                         val image = builder.build()
                         ownPreview = preview
                         ownCapture = image
@@ -190,31 +195,25 @@ internal fun CreativeCameraScreen(activity: ComponentActivity, initialFront: Boo
                         maxZoom = z?.maxZoomRatio ?: 1f
                         zoom = z?.zoomRatio ?: 1f
                         status = if (mode == CreativeMode.FILTERS) "Select a filter or shoot original" else mode.label + " camera ready"
-                        if (mode == CreativeMode.NIGHT_ASSIST) {
+                        if (mode.stack) {
                             val info = bound.cameraInfo
                             if (Build.VERSION.SDK_INT >= 35 && info.isLowLightBoostSupported()) {
                                 val request = bound.cameraControl.enableLowLightBoostAsync(true)
                                 request.addListener({
                                     if (active) {
                                         boost = runCatching { request.get() }.isSuccess
-                                        if (boost) status = "Hardware low-light preview + enhanced JPEG copy"
+                                        if (boost) status = "Hardware low-light preview · stack capture ready"
                                     }
                                 }, executor)
-                            } else {
-                                val ev = info.exposureState
-                                if (ev.isExposureCompensationSupported && ev.exposureCompensationStep.toFloat() > 0f) {
-                                    val target = (0.7f / ev.exposureCompensationStep.toFloat()).toInt()
-                                        .coerceIn(ev.exposureCompensationRange.lower, ev.exposureCompensationRange.upper)
-                                    runCatching { bound.cameraControl.setExposureCompensationIndex(target) }
-                                }
-                                status = "Night Assist ready · hold steady"
                             }
+                            // Neutral AE for capture; low-light preview enhancement does not force positive EV.
+                            status = mode.label + " ready · hold steady"
                         }
                     } catch (e: Exception) {
                         status = "Could not open mode: " + (e.localizedMessage ?: "unknown error")
                         if (mode == CreativeMode.NIGHT) mode = CreativeMode.NIGHT_ASSIST
                         else if (mode.extension == null && preferHighResolution) preferHighResolution = false
-                        else if (mode != CreativeMode.FILTERS && mode != CreativeMode.NIGHT_ASSIST) mode = CreativeMode.FILTERS
+                        else if (mode != CreativeMode.FILTERS && !mode.stack) mode = CreativeMode.FILTERS
                     } finally { if (active) binding = false }
                 }
                 if (extFuture == null) bind(null) else extFuture.addListener({
@@ -236,13 +235,43 @@ internal fun CreativeCameraScreen(activity: ComponentActivity, initialFront: Boo
         val image = capture ?: return
         if (!controlsEnabled) return
         busy = true
-        val nightAssist = mode == CreativeMode.NIGHT_ASSIST
-        status = if (mode == CreativeMode.NIGHT || nightAssist) "Hold still while Night captures…" else "Capturing…"
-        val name = "AKA_" + mode.name + "_" + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
+        val selectedMode=mode
+        status = if (selectedMode.night) "Hold still while Night captures…" else "Capturing…"
+        val name = "AKA_" + selectedMode.name + "_" + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
         val selectedFilter = chosenFilter
         val selectedIntensity = intensity
         image.targetRotation = view.display?.rotation ?: Surface.ROTATION_0
-        val process = nightAssist || (selectedFilter != PhotoFilter.ORIGINAL && selectedIntensity > 0f)
+        if(selectedMode.stack) {
+            val bound=camera
+            if(bound==null) {busy=false;return}
+            scope.launch {
+                var frames: List<NightFrame> = emptyList()
+                var originalSaved=false
+                try {
+                    // Low-light boost is a preview aid; disable before bracketed/manual still capture.
+                    if(boost && Build.VERSION.SDK_INT>=35) {
+                        val future=bound.cameraControl.enableLowLightBoostAsync(false)
+                        runCatching { withContext(Dispatchers.IO){future.get(3,java.util.concurrent.TimeUnit.SECONDS)} }
+                        boost=false
+                    }
+                    val count=when(selectedMode){CreativeMode.NIGHT_TRIPOD->6;CreativeMode.NIGHT_ULTRA->5;else->3}
+                    frames=shootNightBurst(activity,image,bound,count,selectedMode==CreativeMode.NIGHT_TRIPOD,{status=it}) { first ->
+                        val original=withContext(Dispatchers.IO){preserveNightOriginal(activity,first,name)}
+                        onSaved(original);originalSaved=true
+                    }
+                    status="Aligning and reducing noise…"
+                    val result=withContext(Dispatchers.IO){processNightBurst(activity,frames,name)}
+                    onSaved(result.uri)
+                    status="Night saved · "+result.used+"/"+result.total+" frames · "+result.width+" × "+result.height
+                } catch(e:TimeoutCancellationException) { status="Night capture timed out · try again" }
+                catch(e:CancellationException) {throw e}
+                catch(e:OutOfMemoryError) {status="Memory limit reached · original retained if saved"}
+                catch(e:Exception) {status=if(originalSaved) "Night processing failed · original retained" else "Night capture failed: "+(e.localizedMessage ?: "unknown error")}
+                finally {frames.forEach {it.file.delete()};busy=false}
+            }
+            return
+        }
+        val process = selectedFilter != PhotoFilter.ORIGINAL && selectedIntensity > 0f
         var temp: File? = null
         runCatching {
             val options = if (process) {
@@ -257,18 +286,9 @@ internal fun CreativeCameraScreen(activity: ComponentActivity, initialFront: Boo
                     if (cached != null) {
                         scope.launch {
                             try {
-                                if (nightAssist) {
-                                    val original = withContext(Dispatchers.IO) { preserveNightOriginal(activity,cached,name) }
-                                    onSaved(original)
-                                    status = "Original saved · enhancing shadows…"
-                                    val enhanced = withContext(Dispatchers.IO) { enhanceNightPhoto(activity,cached,name) }
-                                    onSaved(enhanced)
-                                    status = "Night Assist saved · original + enhanced"
-                                } else {
-                                    val uri = withContext(Dispatchers.IO) { saveFilteredPhoto(activity,cached,name,selectedFilter,selectedIntensity) }
-                                    onSaved(uri)
-                                    status = selectedFilter.label + " photo saved"
-                                }
+                                val uri = withContext(Dispatchers.IO) { saveFilteredPhoto(activity,cached,name,selectedFilter,selectedIntensity) }
+                                onSaved(uri)
+                                status = selectedFilter.label + " photo saved"
                             } catch (e: CancellationException) { throw e }
                             catch (e: Exception) { status = "Enhancement failed: " + (e.localizedMessage ?: "unknown error") }
                             catch (e: OutOfMemoryError) { status = "Not enough memory for enhanced copy; original retained if saved." }
@@ -293,7 +313,7 @@ internal fun CreativeCameraScreen(activity: ComponentActivity, initialFront: Boo
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton(enabled = !busy, onClick = onBack) { Text("‹ Camera") }
-            Text("CREATIVE", color = Green, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
+            Text(if(mode.night) "NIGHT" else "CREATIVE", color = Green, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
             TextButton(enabled = !busy && !binding, onClick = { retry++ }) { Text("Reopen") }
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -302,14 +322,15 @@ internal fun CreativeCameraScreen(activity: ComponentActivity, initialFront: Boo
                 FilterChip(selected = mode == option, enabled = !busy && !binding && available,
                     onClick = { mode = option }, label = { Text(option.label + if (available) "" else " · N/A") })
             }
+            FilterChip(selected=false,enabled=!busy && !binding,onClick={onNightPro(front)},label={Text("Night Pro")})
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(enabled = !busy && !binding, onClick = { if (mode != CreativeMode.NIGHT && mode != CreativeMode.NIGHT_ASSIST) mode = CreativeMode.FILTERS
+            TextButton(enabled = !busy && !binding, onClick = { if (!mode.night) mode = CreativeMode.FILTERS
                 preferHighResolution = true; front = !front }) {
                 Text(if (front) "Front" else "Rear")
             }
             TextButton(onClick = { grid = !grid }) { Text(if (grid) "Grid on" else "Grid") }
-            Text(if (mode.extension != null) "Device extension" else if (mode == CreativeMode.NIGHT_ASSIST) "Night Assist" else "Color filters", color = Color.Gray,
+            Text(if (mode.extension != null) "Device extension" else if (mode.stack) "Multi-frame" else "Color filters", color = Color.Gray,
                 modifier = Modifier.align(Alignment.CenterVertically))
         }
         Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.Black)
@@ -322,8 +343,8 @@ internal fun CreativeCameraScreen(activity: ComponentActivity, initialFront: Boo
             }) {
             AndroidView(factory = { view }, update = { preview ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    val previewFilter = if (mode == CreativeMode.NIGHT_ASSIST && !boost) PhotoFilter.LIFT else chosenFilter
-                    val previewIntensity = if (mode == CreativeMode.NIGHT_ASSIST) .6f else intensity
+                    val previewFilter = if (mode.stack && !boost) PhotoFilter.LIFT else chosenFilter
+                    val previewIntensity = if (mode.stack) .25f else intensity
                     preview.setRenderEffect(if (previewFilter == PhotoFilter.ORIGINAL || previewIntensity == 0f) null else
                         RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(previewFilter.atIntensity(previewIntensity))))
                 }
@@ -357,7 +378,9 @@ internal fun CreativeCameraScreen(activity: ComponentActivity, initialFront: Boo
             } else Text(when(mode) {
                 CreativeMode.PORTRAIT -> "Device-controlled background blur"
                 CreativeMode.NIGHT -> "Native Night processing · hold the phone steady"
-                CreativeMode.NIGHT_ASSIST -> "Original photo + enhanced copy (up to 4096 px). Hold still."
+                CreativeMode.NIGHT_ASSIST -> "3-frame handheld stack · original preserved"
+                CreativeMode.NIGHT_ULTRA -> "5-frame low-light stack + highlight bracket · hold steady"
+                CreativeMode.NIGHT_TRIPOD -> "6-frame stack · longer exposure if manual sensor is supported · use a tripod"
                 CreativeMode.BEAUTY -> "Device-controlled face retouching"
                 CreativeMode.HDR -> "Device-controlled high dynamic range"
                 else -> ""

@@ -1,4 +1,4 @@
-# AKAcam — cloud development preview (0.6.0)
+# AKAcam — cloud development preview (0.7.0)
 
 An original professional Android camera app by Abu Kaiser. This repository contains the development previews, not a complete production release.
 
@@ -124,3 +124,11 @@ The launcher now uses an adaptive icon with a white background and the original 
 - Standard requests a 4000×3000-class JPEG, Auto max requests the best CameraX stream. Actual output depends on the camera and the selected crop.
 - The active lens is inspected for normal/high-resolution JPEG streams and, on Android 12+ where advertised, maximum sensor pixel mode. A separate native Camera2 high-resolution JPEG session is offered only when an eligible high-res 4:3 format and metering stream are reported. Sensor mode uses 1×, flash/torch off and auto exposure, with a bounded metering phase and 12-second timeout. Unsupported combinations restore CameraX and tell the user to retry; no software upscaling or guaranteed 50 MP claim. Tecno Camon 30 and other phones require real-device validation.
 - Android 10 minimum, application ID and permanent signing unchanged.
+
+## v0.7.0 — computational night photography and camera diagnostics
+
+- Night Auto uses a device Night extension if supported; otherwise opens the ordinary-camera stack mode. Night Stack takes 3 JPEGs, Night Ultra 5, Tripod 6; the last frame requests a negative-EV highlight bracket when supported. No forced positive EV. Device auto white balance is preserved; the fallback processing reduces chroma noise, gently lifts shadows and limits highlight clipping.
+- Translation alignment, local motion rejection, bounded running fusion, spatial luminance/chroma denoising and modest sharpening. This does not recover clipped or absent scene detail; strong motion and failed capture frames are rejected, and the result reports the number used. The first original JPEG is saved separately; processed exports are memory-bounded (up to 4096 pixels on long edge, lower on low-memory phones). No upscaling or ML-generated details. Processed files do not retain all EXIF metadata.
+- Tripod requests a lower ISO/longer shutter from the first metered JPEG's EXIF only on manual-sensor capable cameras, with bounded 0.5 s target; falls back to automatic exposure otherwise. Night Pro opens existing manual controls with night-oriented starting ISO/shutter values, not guaranteed hardware settings. Device testing is required.
+- Resolution settings include copyable diagnostics for publicly available camera IDs: regular/slow/high-resolution JPEG options, maximum sensor pixel map, request flags, physical ID metadata and eligible native capture mode. Same-facing alternate public camera IDs may offer genuine sensor output with an explicitly labeled alternate lens; field of view may differ from the live preview. A sensor pixel array by itself does not prove high-resolution JPEG access. No private-camera bypass or artificial 50 MP enlargement.
+- Android 10 minimum, signed updates and existing application ID unchanged.

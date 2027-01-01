@@ -109,7 +109,7 @@ else "1/" + (1_000_000_000.0 / ns).roundToInt() + " s"
 
 @Composable
 internal fun ProCameraScreen(activity: ComponentActivity, initialFront: Boolean,
-                             onBack: () -> Unit, onSaved: (Uri, Boolean) -> Unit) {
+                             onBack: () -> Unit, onSaved: (Uri, Boolean) -> Unit, initialNight: Boolean = false) {
     val executor = remember { ContextCompat.getMainExecutor(activity) }
     val view = remember { PreviewView(activity).apply {
         implementationMode = PreviewView.ImplementationMode.COMPATIBLE
@@ -122,8 +122,8 @@ internal fun ProCameraScreen(activity: ComponentActivity, initialFront: Boolean,
     var caps by remember { mutableStateOf(ProCapabilities()) }
     var manualExposure by remember { mutableStateOf(false) }
     var manualFocus by remember { mutableStateOf(false) }
-    var iso by remember { mutableIntStateOf(100) }
-    var shutter by remember { mutableLongStateOf(16_666_666L) }
+    var iso by remember { mutableIntStateOf(if(initialNight) 800 else 100) }
+    var shutter by remember { mutableLongStateOf(if(initialNight) 125_000_000L else 16_666_666L) }
     var focus by remember { mutableFloatStateOf(0f) }
     var zoom by remember { mutableFloatStateOf(1f) }
     var zoomMin by remember { mutableFloatStateOf(1f) }
@@ -247,7 +247,7 @@ internal fun ProCameraScreen(activity: ComponentActivity, initialFront: Boolean,
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton(enabled = !busy, onClick = onBack) { Text("‹ Camera") }
-            Text("PRO", color = Accent, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
+            Text(if(initialNight) "NIGHT PRO" else "PRO", color = Accent, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
             TextButton(enabled = adjustable && (caps.raw || raw), onClick = {
                 settingsApplied = false
                 raw = !raw

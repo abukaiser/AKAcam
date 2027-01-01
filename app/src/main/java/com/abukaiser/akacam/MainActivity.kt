@@ -109,6 +109,8 @@ class MainActivity : ComponentActivity() {
     private var captureBusy by mutableStateOf(false)
     private var video by mutableStateOf(false)
     private var pro by mutableStateOf(false)
+    private var nightPro by mutableStateOf(false)
+    private var nightProFront by mutableStateOf(false)
     private var creative by mutableStateOf(false)
     private var openNight by mutableStateOf(false)
     private var maximumPhoto by mutableStateOf(true)
@@ -169,18 +171,20 @@ class MainActivity : ComponentActivity() {
                         connectCamera()
                     }
                 }
-                if (pro) ProCameraScreen(this@MainActivity, front, onBack = {
+                if (pro) ProCameraScreen(this@MainActivity, if(nightPro) nightProFront else front, onBack = {
                     video = false
                     ready = false
                     restoreCamera = true
                     pro = false
-                }, onSaved = { uri, raw -> saveShot(uri, false, raw) })
+                }, onSaved = { uri, raw -> saveShot(uri, false, raw) }, initialNight=nightPro)
                 else if (creative) CreativeCameraScreen(this@MainActivity, front, initialNight = openNight, onBack = {
                     video = false
                     ready = false
                     restoreCamera = true
                     creative = false
-                }, onSaved = { uri -> saveShot(uri, false) })
+                }, onSaved = { uri -> saveShot(uri, false) }, onNightPro = { selectedFront ->
+                    nightPro=true;nightProFront=selectedFront;creative=false;pro=true
+                })
                 else CameraScreen()
             }
         }
@@ -221,7 +225,7 @@ class MainActivity : ComponentActivity() {
     private fun refreshCapabilities() {
         val info = controller.cameraInfo ?: return
         hasFlash = info.hasFlashUnit()
-        photoCapabilities = runCatching { inspectPhotoCapabilities(info) }.getOrDefault(PhotoCapabilities(null,null,null))
+        photoCapabilities = runCatching { inspectPhotoCapabilities(this,info) }.getOrDefault(PhotoCapabilities(null,null,null))
         if(photoCapabilities.native == null) sensorPhoto = false
         val state = info.exposureState
         exposureMin = if (state.isExposureCompensationSupported) state.exposureCompensationRange.lower else 0
@@ -432,7 +436,7 @@ class MainActivity : ComponentActivity() {
         flash=ImageCapture.FLASH_MODE_OFF
         controller.imageCaptureFlashMode=flash
         if(torch) controller.enableTorch(false)
-        message=megapixelLabel(mode.jpeg)+" sensor • 4:3, 1×, auto exposure"
+        message=megapixelLabel(mode.jpeg)+" sensor • 1×, auto exposure"+(if(mode.cameraId!=photoCapabilities.activeId) " · alternate lens; preview may differ" else "")
     }
 
     private fun takeSensorPhoto(mode: NativePhotoMode) {
@@ -557,6 +561,7 @@ class MainActivity : ComponentActivity() {
     private fun CameraScreen() {
         var grid by remember { mutableStateOf(false) }
         var controlsOpen by remember { mutableStateOf(false) }
+        var showDiagnostics by remember { mutableStateOf(false) }
         var visibleMessage by remember { mutableStateOf("") }
         var blink by remember { mutableStateOf(false) }
         val flashAlpha by animateFloatAsState(if(blink) .42f else 0f,tween(if(blink) 45 else 180),label="shutter flash")
@@ -672,6 +677,18 @@ class MainActivity : ComponentActivity() {
                 creative = true
             }
             BackHandler(controlsOpen) { controlsOpen = false }
+            if(showDiagnostics) {
+                AlertDialog(onDismissRequest={showDiagnostics=false},title={Text("Camera diagnostics")},
+                    text={Column(Modifier.heightIn(max=390.dp).verticalScroll(rememberScrollState())) {
+                        Text(photoCapabilities.diagnostic,fontSize=12.sp,color=Color.White)
+                    }},confirmButton={
+                        TextButton(onClick={
+                            val clipboard=getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("AKAcam camera report",photoCapabilities.diagnostic))
+                            message="Camera report copied";showDiagnostics=false
+                        }){Text("Copy report")}
+                    },dismissButton={TextButton(onClick={showDiagnostics=false}){Text("Close")}})
+            }
             Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.clip(RoundedCornerShape(6.dp)).clickable(enabled=canChange) { controlsOpen = !controlsOpen }
@@ -816,10 +833,11 @@ class MainActivity : ComponentActivity() {
                             CameraChoice("Auto max",maximumPhoto && !sensorPhoto,canChange) { changePhotoQuality(true) }
                             CameraChoice("12 MP target",!maximumPhoto && !sensorPhoto,canChange) { changePhotoQuality(false) }
                             photoCapabilities.native?.let { mode ->
-                                CameraChoice(megapixelLabel(mode.jpeg)+" sensor",sensorPhoto,canChange) { selectSensorPhoto() }
+                                CameraChoice(megapixelLabel(mode.jpeg)+(if(mode.cameraId!=photoCapabilities.activeId) " alternate" else " sensor"),sensorPhoto,canChange) { selectSensorPhoto() }
                             }
                         }
-                        Text("Reported JPEG max: "+megapixelLabel(photoCapabilities.largest)+". "+(if(photoCapabilities.native!=null) "Sensor mode: 4:3, 1×, flash off, auto exposure." else "Separate sensor mode unavailable on this lens."),color=Color(0xFFB0B0B0),fontSize=10.sp,maxLines=2)
+                        Text("Active lens JPEG max: "+megapixelLabel(photoCapabilities.largest)+". "+(if(photoCapabilities.native!=null) "Sensor capture: 1×, flash off, auto exposure; preview may differ." else "No eligible native high-res JPEG found."),color=Color(0xFFB0B0B0),fontSize=10.sp,maxLines=2)
+                        TextButton(onClick={showDiagnostics=true},enabled=canChange) {Text("Camera diagnostics · copy report",fontSize=12.sp)}
                         Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                             listOf("4:3","16:9","1:1","Full").forEach { ratio ->
                                 CameraChoice(ratio,frame==ratio,canChange) { if(ratio!="4:3") sensorPhoto=false;frame=ratio;focusPoint=null }
@@ -848,7 +866,7 @@ class MainActivity : ComponentActivity() {
                     controlsOpen=false
                     if(nightVideo) toggleNightVideoMode(false)
                     if(torch) controller.enableTorch(false)
-                    controller.unbind();ready=false;pro=true
+                    controller.unbind();ready=false;nightPro=false;pro=true
                 }
                 CameraMode("Modes",false,canChange,Modifier.weight(1f)) { controlsOpen=false; openCreative(false) }
             }

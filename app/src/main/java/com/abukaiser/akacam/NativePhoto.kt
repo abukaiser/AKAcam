@@ -26,43 +26,78 @@ import kotlin.math.abs
 
 internal data class NativePhotoMode(val cameraId: String, val jpeg: Size, val preview: Size, val maximumSensor: Boolean,
     val sensorOrientation: Int, val front: Boolean, val afModes: IntArray)
-internal data class PhotoCapabilities(val regular: Size?, val largest: Size?, val native: NativePhotoMode?)
+internal data class PhotoCapabilities(val regular: Size?, val largest: Size?, val native: NativePhotoMode?,
+    val activeId: String="", val diagnostic: String="Camera capability scan pending")
 
 private fun Size.pixels() = width.toLong() * height
 private fun maxJpeg(map: StreamConfigurationMap?, high: Boolean): Size? {
     if (map == null) return null
-    val normal = map.getOutputSizes(ImageFormat.JPEG).orEmpty().toList()
-    val slow = if (high) map.getHighResolutionOutputSizes(ImageFormat.JPEG).orEmpty().toList() else emptyList()
+    val normal = runCatching { map.getOutputSizes(ImageFormat.JPEG).orEmpty().toList() }.getOrDefault(emptyList())
+    val slow = if (high) runCatching { map.getHighResolutionOutputSizes(ImageFormat.JPEG).orEmpty().toList() }.getOrDefault(emptyList()) else emptyList()
     return (normal + slow).maxByOrNull { it.pixels() }
 }
 private fun previewSize(map: StreamConfigurationMap?): Size? =
-    map?.getOutputSizes(ImageFormat.YUV_420_888)?.filter { it.width <= 1920 && it.height <= 1440 && it.width >= 320 && it.height >= 240 }
-        ?.minByOrNull { abs(it.pixels() - 640L * 480L) }
+    runCatching { map?.getOutputSizes(ImageFormat.YUV_420_888)?.filter {
+        maxOf(it.width,it.height)<=1920 && minOf(it.width,it.height)>=240
+    }?.minByOrNull { abs(it.pixels() - 640L * 480L) } }.getOrNull()
+
+private data class LensReport(val id:String,val facing:Int?,val regular:Size?,val largest:Size?,
+    val mode:NativePhotoMode?,val text:String)
+
+@SuppressLint("NewApi")
+private fun scanLens(id:String, c:CameraCharacteristics):LensReport {
+    val standardMap=c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+    val regular=maxJpeg(standardMap,false)
+    val high=maxJpeg(standardMap,true)
+    val maxMap=if(Build.VERSION.SDK_INT>=31) runCatching {
+        c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION)
+    }.getOrNull() else null
+    val maximum=maxJpeg(maxMap,true)
+    val ultra=Build.VERSION.SDK_INT>=31 && c.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
+        ?.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_ULTRA_HIGH_RESOLUTION_SENSOR)==true
+    val pixelMode=Build.VERSION.SDK_INT>=31 && runCatching {
+        c.availableCaptureRequestKeys?.contains(CaptureRequest.SENSOR_PIXEL_MODE)==true
+    }.getOrDefault(false)
+    val facing=c.get(CameraCharacteristics.LENS_FACING)
+    val preview=previewSize(standardMap)
+    val candidates=listOfNotNull(high?.let {it to false},maximum?.takeIf{ultra || pixelMode}?.let{it to true})
+        .sortedByDescending {it.first.pixels()}
+    val largest=listOfNotNull(high,maximum).maxByOrNull { it.pixels() }
+    // A non-4:3 advertised JPEG is still a genuine sensor output. Preview may differ.
+    val native=candidates.firstOrNull{(jpeg,_)->jpeg.pixels()>=20_000_000L && preview!=null}?.let{(jpeg,maxMode)->
+        NativePhotoMode(id,jpeg,requireNotNull(preview),maxMode,c.get(CameraCharacteristics.SENSOR_ORIENTATION)?:0,
+            facing==CameraCharacteristics.LENS_FACING_FRONT,c.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)?:intArrayOf())
+    }
+    fun desc(size:Size?)=size?.let { "${it.width}×${it.height} ("+megapixelLabel(it)+")" } ?: "not reported"
+    val pixels=c.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
+    val maxPixels=if(Build.VERSION.SDK_INT>=31) runCatching {c.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE_MAXIMUM_RESOLUTION)}.getOrNull() else null
+    val facingLabel=when(facing){CameraCharacteristics.LENS_FACING_BACK->"rear";CameraCharacteristics.LENS_FACING_FRONT->"front";else->"other"}
+    val lines=listOf("Camera ID "+id+" · "+facingLabel,
+        "Standard JPEG: "+desc(regular),"Including slow JPEG: "+desc(high),"Maximum sensor JPEG: "+desc(maximum),
+        "Pixel array: "+desc(pixels),"Maximum pixel array: "+desc(maxPixels),
+        "Ultra-high-resolution flag: "+ultra+", pixel-mode request: "+pixelMode,
+        "Metering YUV: "+desc(preview),"Physical IDs: "+c.physicalCameraIds.sorted().joinToString(", ").ifBlank{"none listed"},
+        "Native capture candidate: "+desc(native?.jpeg))
+    return LensReport(id,facing,regular,largest,native,lines.joinToString("\n"))
+}
 
 @OptIn(ExperimentalCamera2Interop::class)
-@SuppressLint("NewApi")
-internal fun inspectPhotoCapabilities(info: CameraInfo): PhotoCapabilities {
-    val camera = Camera2CameraInfo.from(info)
-    val standardMap = camera.getCameraCharacteristic(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-    val regular = maxJpeg(standardMap, false)
-    val high = maxJpeg(standardMap, true)
-    val maxMap = if (Build.VERSION.SDK_INT >= 31 &&
-        camera.getCameraCharacteristic(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)?.contains(
-            CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_ULTRA_HIGH_RESOLUTION_SENSOR) == true)
-        camera.getCameraCharacteristic(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION) else null
-    val maxSize = maxJpeg(maxMap, true)
-    val candidates = listOfNotNull(high?.let { it to false }, maxSize?.let { it to true }).sortedByDescending { it.first.pixels() }
-    val largest = candidates.firstOrNull()?.first
-    val native = candidates.firstNotNullOfOrNull { (jpeg, maximum) ->
-        val preview = previewSize(standardMap)
-        // Use a genuine 4:3 high-res output for the 4:3 capture mode, not a software upscale.
-        if (jpeg.pixels() < 20_000_000L || abs(jpeg.width.toFloat()/jpeg.height - 4f/3f) > .06f || preview == null) null
-        else NativePhotoMode(camera.cameraId, jpeg, preview, maximum,
-            camera.getCameraCharacteristic(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0,
-            camera.getCameraCharacteristic(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT,
-            camera.getCameraCharacteristic(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES) ?: intArrayOf())
-    }
-    return PhotoCapabilities(regular, largest, native)
+internal fun inspectPhotoCapabilities(context: Context,info: CameraInfo): PhotoCapabilities {
+    val activeId=Camera2CameraInfo.from(info).cameraId
+    val manager=context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+    val ids=(listOf(activeId)+runCatching { manager.cameraIdList.toList() }.getOrDefault(emptyList())).distinct()
+    val reports=ids.mapNotNull { id->runCatching{scanLens(id,manager.getCameraCharacteristics(id))}.getOrNull() }
+    val active=reports.firstOrNull{it.id==activeId}
+    // Only publicly openable camera IDs and the same facing direction. Alternate
+    // optics are explicitly labeled in the UI rather than secretly replacing the preview.
+    val eligible=if(active?.facing==null) listOfNotNull(active?.mode) else reports.filter{it.facing==active.facing}.mapNotNull{it.mode}
+    val native=eligible.sortedWith(compareByDescending<NativePhotoMode>{it.jpeg.pixels()}.thenBy{it.cameraId!=activeId}).firstOrNull()
+    val diag="AKAcam camera capability report\nDevice: "+Build.MANUFACTURER+" "+Build.MODEL+" · Android "+Build.VERSION.RELEASE+
+        "\nActive camera ID: "+activeId+"\nPublic camera IDs: "+ids.joinToString(", ")+"\n\n"+
+        reports.joinToString("\n\n"){it.text}+
+        "\n\nSelected native candidate: "+(native?.let{it.cameraId+" · "+megapixelLabel(it.jpeg)}?:"none")+
+        "\nA reported sensor array alone is not a supported JPEG stream."
+    return PhotoCapabilities(active?.regular,active?.largest,native,activeId,diag)
 }
 
 internal fun megapixelLabel(size: Size?): String = size?.let {
