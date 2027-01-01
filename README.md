@@ -1,4 +1,4 @@
-# AKAcam — cloud development preview (0.4.2)
+# AKAcam — cloud development preview (0.5.0)
 
 An original professional Android camera app by Abu Kaiser. This repository contains the development previews, not a complete production release.
 
@@ -95,3 +95,12 @@ The application ID remains `com.abukaiser.akacam` and version code is 6. Signed 
 ## Launcher icon sizing (v0.4.2)
 
 The launcher now uses an adaptive icon with a white background and the original silver A/camera artwork sized to occupy more of the launcher tile. In-app branding is unchanged. The package and signing key remain unchanged; version code is 7. Actual launcher masking and icon size vary by device.
+
+## Camera quality and interface (v0.5.0)
+
+- Main camera screen uses an original graphite/mint layout, a large aspect-ratio-aware preview, quick zoom buttons, recording timer, thumbnail gallery button, and a collapsible tools panel. Existing Pro, filters, gallery and editing are retained.
+- MAX photo requests CameraX high-resolution outputs and quality-first JPEG capture. STANDARD uses the normal output-size list; incompatible high-resolution stream combinations fall back to a compatible setting. Actual saved dimensions and megapixels are displayed when readable. No artificial upscaling. A 50 MP sensor does not guarantee 50 MP third-party output.
+- Video exposes MAX and supported CameraX SDR recording profiles (UHD/4K, FHD, HD, SD); profiles and final recorded dimensions depend on device/encoder/preview compatibility. CameraX 1.5.0 does not expose a dedicated QHD quality constant; 1440p is not promised. MAX does not mean 4K on all models.
+- Night shortcut opens native Night where advertised. Otherwise Night Assist requests a high-quality JPEG, preserves the original and creates a separate shadow-enhanced, edge-aware denoised copy (long edge limited to 4096 px for memory). Night Assist is single-frame software processing, not native multi-frame fusion, infrared, or detail reconstruction. Android 12+ may show a brighter preview; hardware low-light boost is attempted only where exposed on Android 15+. Native Night and other OEM modes control their own available resolution.
+- Video Tools includes Night video: hardware low-light boost when supported, otherwise exposure-compensation assist where supported. Higher exposure can increase noise/motion blur; no promise of enhanced footage in total darkness. Torch and low-light boost are not used together.
+- Android 10 (API 29) remains the minimum, including older device fallback; the Tecno Camon 30, other devices, output resolution and upgrade behavior require physical testing. The same signing key and application ID are retained.
