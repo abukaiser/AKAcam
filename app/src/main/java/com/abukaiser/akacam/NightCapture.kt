@@ -71,7 +71,7 @@ private suspend fun tripodExposure(camera: Camera, metered: File): Boolean {
 
 @OptIn(ExperimentalCamera2Interop::class)
 internal suspend fun shootNightBurst(activity: ComponentActivity,image: ImageCapture,camera: Camera,
-    count:Int,tripod:Boolean, status:(String)->Unit): List<NightFrame> {
+    count:Int,tripod:Boolean, status:(String)->Unit, bracketHighlights:Boolean=true, captureLabel:String="Night"): List<NightFrame> {
     val frames=mutableListOf<NightFrame>()
     val exposure=camera.cameraInfo.exposureState
     val originalIndex=exposure.exposureCompensationIndex
@@ -94,7 +94,7 @@ internal suspend fun shootNightBurst(activity: ComponentActivity,image: ImageCap
     image.flashMode=ImageCapture.FLASH_MODE_OFF
     try {
         if(exposure.isExposureCompensationSupported) ev(0)
-        status("Night capture 1/"+count+" · hold steady")
+        status(captureLabel+" capture 1/"+count+" · hold steady")
         val first=nightFrame(activity,image,false);frames+=first
         if(tripod) {
             manual=try {tripodExposure(camera,first.file)}
@@ -104,11 +104,11 @@ internal suspend fun shootNightBurst(activity: ComponentActivity,image: ImageCap
         for(i in 1 until count) {
             // The final shorter bracket protects lamps and foreground, where EV is supported.
             var bracket=false
-            if(i==count-1 && exposure.isExposureCompensationSupported && step>0f && exposure.exposureCompensationRange.lower<0) {
+            if(bracketHighlights && i==count-1 && exposure.isExposureCompensationSupported && step>0f && exposure.exposureCompensationRange.lower<0) {
                 if(manual) {clearManual();manual=false}
                 bracket=ev((-0.8f/step).roundToInt().coerceAtMost(-1))
             }
-            status("Night capture "+(i+1)+"/"+count+(if(bracket) " · highlight exposure" else " · hold steady"))
+            status(captureLabel+" capture "+(i+1)+"/"+count+(if(bracket) " · highlight exposure" else " · hold steady"))
             try { frames+=nightFrame(activity,image,bracket) }
             catch(e:TimeoutCancellationException){break}
             catch(e:CancellationException){throw e}
@@ -132,3 +132,4 @@ internal suspend fun shootNightBurst(activity: ComponentActivity,image: ImageCap
         }
     }
 }
+

@@ -112,6 +112,7 @@ class MainActivity : ComponentActivity() {
     private var nightPro by mutableStateOf(false)
     private var nightProFront by mutableStateOf(false)
     private var creative by mutableStateOf(false)
+    private var openSuper by mutableStateOf(false)
     private var openNight by mutableStateOf(false)
     private var maximumPhoto by mutableStateOf(true)
     private var sensorPhoto by mutableStateOf(false)
@@ -177,7 +178,7 @@ class MainActivity : ComponentActivity() {
                     restoreCamera = true
                     pro = false
                 }, onSaved = { uri, raw -> saveShot(uri, false, raw) }, initialNight=nightPro)
-                else if (creative) CreativeCameraScreen(this@MainActivity, front, initialNight = openNight, onBack = {
+                else if (creative) CreativeCameraScreen(this@MainActivity, front, initialNight = openNight, initialSuper = openSuper, onBack = {
                     video = false
                     ready = false
                     restoreCamera = true
@@ -667,13 +668,14 @@ class MainActivity : ComponentActivity() {
             }
             val busy = captureBusy || recordingActive || count > 0 || nightRequestPending
             val canChange = ready && !busy
-            fun openCreative(night: Boolean) {
+            fun openCreative(night: Boolean, superRes: Boolean = false) {
                 if (!canChange) return
                 if (nightVideo) toggleNightVideoMode(false)
                 if (torch) controller.enableTorch(false)
                 controller.unbind()
                 ready = false
                 openNight = night
+                openSuper = superRes
                 creative = true
             }
             BackHandler(controlsOpen) { controlsOpen = false }
@@ -837,6 +839,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         Text("Active lens JPEG max: "+megapixelLabel(photoCapabilities.largest)+". "+(if(photoCapabilities.native!=null) "Sensor capture: 1×, flash off, auto exposure; preview may differ." else "No eligible native high-res JPEG found."),color=Color(0xFFB0B0B0),fontSize=10.sp,maxLines=2)
+                        TextButton(onClick={controlsOpen=false;openCreative(false,true)},enabled=canChange) {Text("Super Resolution · 25 / 50 / 100 MP",fontSize=12.sp)}
                         TextButton(onClick={showDiagnostics=true},enabled=canChange) {Text("Camera diagnostics · copy report",fontSize=12.sp)}
                         Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                             listOf("4:3","16:9","1:1","Full").forEach { ratio ->
@@ -965,3 +968,4 @@ private fun CameraGlyph(kind: String, color: Color, modifier: Modifier = Modifie
         }
     }
 }
+

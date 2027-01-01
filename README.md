@@ -136,3 +136,7 @@ The launcher now uses an adaptive icon with a white background and the original 
 ## v0.7.1 — one saved night photo per shutter press
 
 Night Stack, Ultra and Tripod now keep all source JPEGs in temporary storage during processing and publish only the processed image. If processing fails after a successful capture, the app publishes one unprocessed fallback JPEG instead. Successfully captured partial bursts remain usable. Temporary files are removed after processing. Existing gallery entries remain untouched; Android 10 minimum and release signing are unchanged.
+
+## v0.8.0 — experimental Super Resolution
+
+Open Modes → Super Res, or photo settings → Super Resolution. Select 25, 50 or 100 MP. Four neutral-exposure JPEGs are captured at 1×; coarse/fine translation registration and phase-weighted fusion with local motion rejection reduce noise and can recover detail when the frames contain useful subpixel offsets. A bounded-memory strip encoder saves a single high-quality computational JPEG and keeps source frames temporarily in app storage. Insufficient alignment, memory or storage falls back to a single original JPEG. Hold still; moving scenes may not benefit. The reported output dimensions are computational, not native sensor resolution; 100 MP is not a promise of 100 MP of optical detail. Processing can be slow and source resolution may be reduced on older/low-memory phones. Computed output does not retain all EXIF/GPS metadata. Android 10 minimum and signing unchanged. Device testing still required.

@@ -8,7 +8,7 @@ import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import java.io.File
 
-private fun persistNightFile(activity: ComponentActivity, name: String, write: (java.io.OutputStream) -> Unit): Uri {
+internal fun persistNightFile(activity: ComponentActivity, name: String, write: (java.io.OutputStream) -> Unit): Uri {
     val resolver = activity.contentResolver
     val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, ContentValues().apply {
         put(MediaStore.Images.Media.DISPLAY_NAME, name + ".jpg")
@@ -121,3 +121,4 @@ internal fun processNightBurst(activity: ComponentActivity,frames: List<NightFra
         return NightResult(uri,used,frames.size,w,h)
     } finally {output?.recycle();reference.recycle()}
 }
+
