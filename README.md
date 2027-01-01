@@ -150,3 +150,8 @@ Open Modes → Super Res, or photo settings → Super Resolution. Select 25, 50 
 ## v0.9.1 — dedicated APK distribution repository
 
 The update checker, downloads, release history and sharing now use the public `abukaiser/AKAcam-realease` repository. The full source changelog remains in `abukaiser/AKAcam`. Signed APK distribution must be synchronized to the dedicated repository before in-app updates can become available there.
+
+## v0.9.2 — in-app update verification release
+
+- Correct dark-mode contrast in the Updates screen: white headings, readable row labels, gold automatic-check toggle and readable download confirmation. Shorter description on small screens.
+- Increment the Android version code so v0.9.1 can discover and install this signed update from the dedicated `AKAcam-realease` repository. Camera features and signing key are unchanged. On-device installation remains to be tested.
