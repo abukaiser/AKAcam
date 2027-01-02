@@ -66,6 +66,37 @@ capture("Front")
 tap("Open gallery")
 wait(lambda:find("2 captures"),"Two captures listed")
 screenshot("gallery.png")
+# Pick the first clickable square tile (the grid has no content descriptions).
+def first_tile():
+    candidates=[]
+    for n in ui():
+        if n.get("clickable")!="true" or n.get("enabled")!="true": continue
+        if n.get("text") or n.get("content-desc"): continue
+        x1,y1,x2,y2=map(int,re.findall(r"\d+",n.get("bounds","")))
+        w,h=x2-x1,y2-y1
+        if w>100 and .85<h/w<1.15: candidates.append((y1,x1,n))
+    return min(candidates,key=lambda v:v[:2])[2] if candidates else None
+tap_node(wait(first_tile,"Photo tile is selectable"))
+view=wait(lambda:find("Photo preview.",False),"Zoomable viewer loaded")
+x1,y1,x2,y2=map(int,re.findall(r"\d+",view.get("bounds")))
+x,y=(x1+x2)//2,(y1+y2)//2
+screenshot("zoom-before.png")
+adb("shell",f"input tap {x} {y}; input tap {x} {y}")
+time.sleep(1)
+screenshot("zoom-after.png")
+# A screenshot comparison of the view area demonstrates that the rendered
+# preview changes. It does not certify exact zoom factor or pinch behavior.
+try:
+    from PIL import Image, ImageChops
+    area=(x1+10,y1+10,x2-10,y2-10)
+    a=Image.open(OUT/"zoom-before.png").convert("RGB").crop(area)
+    b=Image.open(OUT/"zoom-after.png").convert("RGB").crop(area)
+    assert ImageChops.difference(a,b).getbbox(), "Double tap did not change preview"
+    print("PASS: double tap changes rendered photo",flush=True)
+except ImportError:
+    print("Double-tap screenshots collected; visual comparison pending",flush=True)
+adb("shell","input","keyevent","4")
+wait(lambda:find("2 captures"),"Return to gallery")
 tap("Select")
 tap("Select all")
 wait(lambda:find("2 selected"),"Multi-select")
