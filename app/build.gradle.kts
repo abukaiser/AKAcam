@@ -14,8 +14,8 @@ android {
         applicationId = "com.abukaiser.akacam"
         minSdk = 29
         targetSdk = 35
-        versionCode = 29
-        versionName = "0.10.4"
+        versionCode = 30
+        versionName = "0.10.5"
     }
     signingConfigs {
         if (!releaseStorePath.isNullOrBlank() && !releaseStorePassword.isNullOrBlank()) {
@@ -62,3 +62,4 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui-tooling-preview")
 }
+

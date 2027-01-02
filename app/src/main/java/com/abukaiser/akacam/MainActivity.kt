@@ -314,7 +314,7 @@ class MainActivity : ComponentActivity() {
         runCatching {
             controller.setImageCaptureResolutionSelector(photoResolution(maximum))
             maximumPhoto = maximum
-            message = if (maximum) "Highest compatible photo resolution requested" else "Compatible photo resolution"
+            message = if (maximum) "Highest compatible photo resolution requested" else "Fast 12 MP target · standard JPEG stream"
         }.onFailure {
             runCatching { controller.setImageCaptureResolutionSelector(null) }
             maximumPhoto = false
@@ -934,6 +934,42 @@ class MainActivity : ComponentActivity() {
         else Box(modifier.background(Surface),contentAlignment=Alignment.Center) { CameraGlyph("gallery",Color.Gray,Modifier.size(20.dp)) }
     }
 
+    @Composable
+    private fun ZoomableGalleryPhoto(uri:Uri,modifier:Modifier,onBrowse:(Int)->Unit,onToggleChrome:()->Unit) {
+        var image by remember(uri) { mutableStateOf<Bitmap?>(null) }
+        var loading by remember(uri) { mutableStateOf(true) }
+        var limited by remember(uri) { mutableStateOf(false) }
+        LaunchedEffect(uri) {
+            val result=withContext(Dispatchers.IO) {
+                fun decode(maxPixels:Long):Pair<Bitmap,Boolean>? = try {
+                    var scaled=false
+                    val bitmap=ImageDecoder.decodeBitmap(ImageDecoder.createSource(contentResolver,uri)) { decoder,info,_ ->
+                        decoder.allocator=ImageDecoder.ALLOCATOR_HARDWARE
+                        val w=info.size.width;val h=info.size.height
+                        val scale=minOf(1.0,kotlin.math.sqrt(maxPixels.toDouble()/(w.toDouble()*h)),
+                            8192.0/maxOf(w,h))
+                        scaled=scale<.999
+                        if(scaled)decoder.setTargetSize((w*scale).toInt().coerceAtLeast(1),(h*scale).toInt().coerceAtLeast(1))
+                    }
+                    bitmap to scaled
+                } catch(_:Exception){null} catch(_:OutOfMemoryError){null}
+                decode(24_000_000L) ?: decode(4_000_000L)
+            }
+            image=result?.first;limited=result?.second==true;loading=false
+        }
+        Box(modifier.background(Color.Black),contentAlignment=Alignment.Center) {
+            val bitmap=image
+            if(bitmap!=null) {
+                AndroidView(factory={GalleryZoomView(it)},update={
+                    it.onBrowse=onBrowse;it.onToggleChrome=onToggleChrome;it.showPhoto(bitmap)
+                },modifier=Modifier.fillMaxSize())
+                if(limited)Text("Large image · memory-safe preview",color=Color.White,fontSize=10.sp,
+                    modifier=Modifier.align(Alignment.BottomCenter).padding(6.dp).background(Color.Black.copy(alpha=.7f)).padding(4.dp))
+            } else if(loading) CircularProgressIndicator(color=Lime)
+            else Text("Photo unavailable",color=Color.White)
+        }
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     @Composable
     @OptIn(ExperimentalFoundationApi::class)
@@ -955,6 +991,8 @@ class MainActivity : ComponentActivity() {
         var gallery by remember { mutableStateOf(false) }
         var galleryPaused by remember { mutableStateOf(false) }
         var selected by remember { mutableStateOf<Shot?>(null) }
+        var photoFullscreen by remember { mutableStateOf(false) }
+        LaunchedEffect(selected?.uri) { if(selected==null || selected?.isVideo==true || selected?.isRaw==true) photoFullscreen=false }
         var editor by remember { mutableStateOf<Shot?>(null) }
         var selecting by remember { mutableStateOf(false) }
         var selectedUris by remember { mutableStateOf(setOf<Uri>()) }
@@ -992,7 +1030,7 @@ class MainActivity : ComponentActivity() {
         }
         BackHandler(gallery || selected != null) {
             if(deleteBusy) return@BackHandler
-            if(selected!=null) selected=null else if(selecting) exitSelection() else gallery=false
+            if(photoFullscreen) photoFullscreen=false else if(selected!=null) selected=null else if(selecting) exitSelection() else gallery=false
         }
         LaunchedEffect(count) {
             if (count > 0) {
@@ -1001,9 +1039,9 @@ class MainActivity : ComponentActivity() {
                 count--
             }
         }
-        DisposableEffect(gallery, editor, showUpdates) {
+        DisposableEffect(gallery, editor, showUpdates, photoFullscreen) {
             val bars = WindowCompat.getInsetsController(window, window.decorView)
-            if (!gallery && editor == null && !showUpdates) {
+            if ((!gallery || photoFullscreen) && editor == null && !showUpdates) {
                 bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                 bars.hide(WindowInsetsCompat.Type.statusBars())
             } else bars.show(WindowInsetsCompat.Type.statusBars())
@@ -1020,7 +1058,7 @@ class MainActivity : ComponentActivity() {
             else PhotoEditorScreen(this@MainActivity, editing.uri, onBack = { editor = null }, onSaved = onSaved)
             return
         }
-        Column(Modifier.fillMaxSize().background(Background).then(if(gallery) Modifier.systemBarsPadding() else Modifier),
+        Column(Modifier.fillMaxSize().background(Background).then(if(gallery && !photoFullscreen) Modifier.systemBarsPadding() else Modifier),
             verticalArrangement = Arrangement.spacedBy(2.dp)) {
             if (gallery) {
                 val item=selected
@@ -1046,9 +1084,9 @@ class MainActivity : ComponentActivity() {
                     }
                     AlertDialog(onDismissRequest={infoItem=null},title={Text("File information")},text={Text(details)},confirmButton={TextButton(onClick={infoItem=null}){Text("Close")}})
                 }
-                Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically) {
+                if(!photoFullscreen) Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically) {
                     TextButton(enabled=!deleteBusy,onClick={if(item!=null) selected=null else if(selecting) exitSelection() else gallery=false}){Text("Back")}
-                    Text(if(item!=null) "Preview" else if(selecting) "${selectedUris.size} selected" else "${shots.size} captures",modifier=Modifier.weight(1f),fontWeight=FontWeight.SemiBold)
+                    Text(if(item!=null) "${(shots.indexOfFirst{it.uri==item.uri}+1).coerceAtLeast(1)} / ${shots.size}" else if(selecting) "${selectedUris.size} selected" else "${shots.size} captures",modifier=Modifier.weight(1f),fontWeight=FontWeight.SemiBold)
                     if(item==null && selecting) TextButton(enabled=!deleteBusy,onClick={
                         selectedUris=if(selectedUris.size==shots.size) emptySet() else shots.map{it.uri}.toSet()
                     }){Text(if(selectedUris.size==shots.size) "Clear all" else "Select all")}
@@ -1064,7 +1102,7 @@ class MainActivity : ComponentActivity() {
                     TextButton(enabled=selectedUris.isNotEmpty() && !deleteBusy,onClick={confirmDelete=selectedUris.toList()}){Text("Delete",color=if(selectedUris.isNotEmpty()) Color(0xFFFF7777) else Color.Gray)}
                 }
                 if(item!=null) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),horizontalArrangement=Arrangement.SpaceEvenly) {
+                    if(!photoFullscreen) Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),horizontalArrangement=Arrangement.SpaceEvenly) {
                         TextButton(enabled=!deleteBusy,onClick={shareMedia(listOf(item))}){Text("Share")}
                         TextButton(enabled=!deleteBusy && !item.isRaw,onClick={editor=item}){Text("Edit")}
                         TextButton(enabled=!deleteBusy,onClick={infoItem=item}){Text("Info")}
@@ -1080,7 +1118,18 @@ class MainActivity : ComponentActivity() {
                             val intent=Intent(Intent.ACTION_VIEW).setDataAndType(item.uri,"image/x-adobe-dng").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             startActivity(Intent.createChooser(intent,"Open RAW photo"))
                         }.onFailure{deleteNotice="No RAW viewer available."}}){Text("Open DNG")}
-                    } else GalleryImage(item.uri,1920,Modifier.weight(1f).fillMaxWidth(),false)
+                    } else key(item.uri) {
+                        ZoomableGalleryPhoto(item.uri,Modifier.weight(1f).fillMaxWidth(),onBrowse={step ->
+                            val index=shots.indexOfFirst{it.uri==item.uri}
+                            if(index>=0)shots.getOrNull(index+step)?.let{selected=it}
+                        },onToggleChrome={photoFullscreen=!photoFullscreen})
+                    }
+                    if(!photoFullscreen) Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),horizontalArrangement=Arrangement.SpaceEvenly,verticalAlignment=Alignment.CenterVertically) {
+                        val index=shots.indexOfFirst{it.uri==item.uri}
+                        TextButton(enabled=index>0,onClick={selected=shots.getOrNull(index-1)}){Text("Previous")}
+                        if(!item.isRaw && !item.isVideo)TextButton(onClick={photoFullscreen=true}){Text("Full screen")}
+                        TextButton(enabled=index>=0 && index<shots.lastIndex,onClick={selected=shots.getOrNull(index+1)}){Text("Next")}
+                    }
                 } else if(shots.isEmpty()) Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center) {
                     Text("Your captures will appear here.")
                 } else LazyVerticalGrid(columns=GridCells.Fixed(3),contentPadding=PaddingValues(4.dp),
@@ -1217,7 +1266,7 @@ class MainActivity : ComponentActivity() {
                 verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.clip(RoundedCornerShape(6.dp)).clickable(enabled=canChange) { controlsOpen = !controlsOpen }
                     .padding(horizontal=8.dp, vertical=10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (video) videoQualityLabel(videoQuality) else if(sensorPhoto) megapixelLabel(photoCapabilities.native?.jpeg) else if(maximumPhoto) "Auto max" else "12 MP target",
+                    Text(if (video) videoQualityLabel(videoQuality) else if(sensorPhoto) megapixelLabel(photoCapabilities.native?.jpeg) else if(maximumPhoto) "Auto max" else "Fast 12 MP",
                         fontSize=13.sp, fontWeight=FontWeight.SemiBold, color=Color.White)
                     Spacer(Modifier.width(5.dp))
                     CameraGlyph("chevron", Color.LightGray, Modifier.size(14.dp))
@@ -1275,7 +1324,7 @@ class MainActivity : ComponentActivity() {
                     } else {
                         Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                             CameraChoice("Auto max",maximumPhoto && !sensorPhoto,canChange) { changePhotoQuality(true) }
-                            CameraChoice("12 MP target",!maximumPhoto && !sensorPhoto,canChange) { changePhotoQuality(false) }
+                            CameraChoice("Fast 12 MP",!maximumPhoto && !sensorPhoto,canChange) { changePhotoQuality(false) }
                             photoCapabilities.native?.let { mode ->
                                 CameraChoice(megapixelLabel(mode.jpeg)+(if(mode.cameraId!=photoCapabilities.activeId) " alternate" else " sensor"),sensorPhoto,canChange) { selectSensorPhoto() }
                             }
@@ -1465,4 +1514,5 @@ private fun CameraGlyph(kind: String, color: Color, modifier: Modifier = Modifie
         }
     }
 }
+
 

@@ -232,3 +232,11 @@ The update checker, downloads, release history and sharing now use the public `a
 - Capture callbacks copy JPEG bytes off the main thread. 8-second JPEG/explicit crop capture timeout restores the camera session, no late callback can save a duplicate. A two-item background save limit prevents memory overload; gallery and camera switching remain available while saving, heavy advanced modes wait. Asynchronous thumbnail and screen-sized preview decoding remove main-thread gallery IO.
 - Gallery Select and long press, select all, clear selection, bulk/single permanent delete confirmation, actual MediaStore deletion, Android consent when needed, refresh stored history and prune missing captures. Share, Edit and Info actions in preview. No broad storage permission and no deletion without user confirmation. Android 10 and above, package name and signing key unchanged.
 - Build, unit tests and lint do not measure real phone latency or image quality. Physical testing is required on TECNO CL6 and older devices.
+
+
+## v0.10.5 — Zoomable gallery and adaptive fast photo tuning
+
+- Photo viewer supports double tap (2.5× / reset), pinch up to 10×, drag to pan, swipe left/right at fit zoom, previous/next buttons, tap-to-toggle full-screen and back to exit. Decode original JPEG at native dimensions up to 24 MP subject to device memory; larger files use a bounded preview (no changes to saved image). Keep multi-select, sharing and confirmed deletion.
+- Enhanced and Smart use integer color tables per capture and row-local face masks to reduce CPU work; improve indoor and backlit shadow curve, protect highlights, stronger edge-aware high-ISO grain cleanup, and subtle low-ISO detail boost. Front face-aware tone and rear indoor portrait support; existing multi-frame Quality and Night remain available. No synthetic detail or forced native resolution.
+- Auto max remains highest compatible JPEG; Fast 12 MP is the existing standard stream choice preferred for capture rate. Shutter releases before background saving with the existing bounded queue; no extra burst in fast modes. Actual speed and image quality depend on camera HAL and require TECNO CL6 testing.
+- Android 10 minimum, package, permanent signing and update verification unchanged.

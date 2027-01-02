@@ -368,10 +368,19 @@ internal fun renderComputationalPhoto(context:Context,frames:List<NightFrame>,ni
 // Preserve strong edges and use an integer-weighted chroma and luma average.
 internal fun fastCleanPixel(center:Int,left:Int,right:Int,above:Int,below:Int,iso:Int):Int {
     val y=smartLuma(center);val r=red(center);val g=green(center);val b=blue(center)
-    val gate=if(iso>=2000) 24 else if(iso>=800) 17 else 10
+    val gate=if(iso>=2000) 27 else if(iso>=800) 18 else 10
     val gradient=maxOf(abs(smartLuma(left)-smartLuma(right)),abs(smartLuma(above)-smartLuma(below)))
-    if(gradient>gate*2) return center
-    var rr=r*4;var gg=g*4;var bb=b*4;var weight=4
+    if(gradient>gate*2) {
+        // Only low-ISO moderate edges receive a bounded detail boost.
+        if(iso<400 && gradient<48) {
+            val average=(smartLuma(left)+smartLuma(right)+smartLuma(above)+smartLuma(below))/4
+            val delta=((y-average)/8).coerceIn(-3,3)
+            return rgb(r+delta,g+delta,b+delta)
+        }
+        return center
+    }
+    val base=if(iso>=1600) 3 else 4
+    var rr=r*base;var gg=g*base;var bb=b*base;var weight=base
     // Inline loop over scalar neighbors to avoid allocating a new array for every pixel.
     for(i in 0..3) {
         val p=when(i){0->left;1->right;2->above;else->below}
@@ -381,7 +390,7 @@ internal fun fastCleanPixel(center:Int,left:Int,right:Int,above:Int,below:Int,is
     }
     val ar=rr/weight;val ag=gg/weight;val ab=bb/weight
     val ay=(77*ar+150*ag+29*ab) ushr 8
-    val correction=(y-ay)*3/4
+    val correction=(y-ay)*(if(iso>=1600) 2 else 3)/4
     return rgb(ar+correction,ag+correction,ab+correction)
 }
 
@@ -400,7 +409,8 @@ internal fun renderFastPhoto(context:Context,original:File,selfie:SelfieOptions)
         if(w<3||h<3||w.toLong()*h*4+16L*1024*1024>available*2/3)return null
         val noise=iso(original)
         val profile=sample(original,noise,false)?.profile ?: return null
-        val masks=if(selfie.enabled) detectSelfieMasks(original) else emptyList()
+        val masks=if(selfie.enabled || (!selfie.frontCamera && profile.light!=SceneLight.DAYLIGHT)) detectSelfieMasks(original) else emptyList()
+        val grade=FastSceneColor(profile)
         val image=BitmapFactory.decodeFile(original.absolutePath,BitmapFactory.Options().apply{
             inMutable=true;inPreferredConfig=Bitmap.Config.ARGB_8888
         }) ?: return null
@@ -412,22 +422,22 @@ internal fun renderFastPhoto(context:Context,original:File,selfie:SelfieOptions)
             if(y%16==0 && android.os.SystemClock.elapsedRealtime()>deadline)return null
             if(y+1<h)image.getPixels(bottom,0,w,0,y+1,w,1)else mid.copyInto(bottom)
             val fy=y.toFloat()/h
+            val activeMasks=masks.filter{abs(fy-it.y)<it.ry}
             for(x in 0 until w) {
                 val center=mid[x]
                 val cleaned=fastCleanPixel(center,mid[(x-1).coerceAtLeast(0)],mid[(x+1).coerceAtMost(w-1)],top[x],bottom[x],noise)
                 var face=0f
-                if(masks.isNotEmpty()) {
+                if(activeMasks.isNotEmpty()) {
                     val fx=x.toFloat()/w
-                    for(mask in masks) if(abs(fy-mask.y)<mask.ry && abs(fx-mask.x)<mask.rx) face=maxOf(face,mask.weight(fx,fy))
+                    for(mask in activeMasks) if(abs(fx-mask.x)<mask.rx) face=maxOf(face,mask.weight(fx,fy))
                 }
                 // Keep adjustable beauty in the fast path; small edge-gated luma change only.
-                val beauty=if(face>0f && selfie.beauty>0) {
+                val beauty=if(selfie.enabled && face>0f && selfie.beauty>0) {
                     val y0=smartLuma(center);val y1=smartLuma(cleaned)
                     val blend=((y1-y0)*face*selfie.beauty.coerceIn(0,100)/100f).roundToInt()
                     rgb(red(cleaned)+blend,green(cleaned)+blend,blue(cleaned)+blend)
                 } else cleaned
-                val color=adaptiveColorPixel(beauty,profile,face)
-                row[x]=if(selfie.enabled && face>0f) selfieTonePixel(color,face) else color
+                row[x]=grade.pixel(beauty,(face*256).roundToInt())
             }
             image.setPixels(row,0,w,0,y,w,1)
             val old=top;top=mid;mid=bottom;bottom=old
@@ -453,3 +463,4 @@ internal fun saveComputationalPhoto(context:Context,frames:List<NightFrame>, nam
     val uri=saveQualityPhoto(context,name,false,existing=source,selfie=selfie)
     return ComputedSave(uri,bounds.outWidth,bounds.outHeight,rendered?.used ?: 1,rendered?.hdr ?: false,rendered!=null)
 }
+

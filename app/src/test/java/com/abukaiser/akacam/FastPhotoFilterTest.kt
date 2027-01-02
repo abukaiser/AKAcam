@@ -19,4 +19,20 @@ class FastPhotoFilterTest {
         assertTrue(kotlin.math.abs(smartLuma(clean)-smartLuma(p))<=2)
         assertTrue((clean and 255)<(p and 255))
     }
+    @Test fun shadowAndFaceLiftPreserveBlackWhiteAndHighlights() {
+        val profile=SceneProfile(SceneLight.INDOOR,30,95,210,0f,0f,0f,.38f,.01f,.08f)
+        val color=FastSceneColor(profile)
+        val shadow=0xff404040.toInt()
+        assertTrue(smartLuma(color.pixel(shadow))>smartLuma(shadow))
+        assertTrue(smartLuma(color.pixel(shadow,256))>smartLuma(color.pixel(shadow)))
+        assertEquals(0xff000000.toInt(),color.pixel(0xff000000.toInt(),256))
+        assertEquals(0xffffffff.toInt(),color.pixel(0xffffffff.toInt(),256))
+    }
+    @Test fun daylightBacklitSceneLiftsShadows() {
+        val pixels=IntArray(100){if(it<25)0xff303030.toInt() else if(it>80)0xffdddddd.toInt() else 0xff909090.toInt()}
+        val profile=analyzeScene(pixels,10,10,100)
+        assertTrue(profile.shadow>=.3f)
+        assertTrue(profile.tone[48]>48)
+    }
 }
+
