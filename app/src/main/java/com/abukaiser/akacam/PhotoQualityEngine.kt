@@ -21,7 +21,7 @@ import java.util.concurrent.Future
 import kotlin.math.abs
 
 // Respect the public camera HAL: unsupported requests must never be forced.
-@OptIn(ExperimentalCamera2Interop::class)
+@androidx.annotation.OptIn(markerClass = [ExperimentalCamera2Interop::class])
 internal fun preparePhotoProcessing(info: CameraInfo?, control: CameraControl?, motion: Boolean): Future<*>? {
     if (info == null || control == null) return null
     return runCatching {
@@ -45,7 +45,7 @@ internal fun preparePhotoProcessing(info: CameraInfo?, control: CameraControl?, 
     }.getOrNull()
 }
 
-@OptIn(ExperimentalCamera2Interop::class)
+@androidx.annotation.OptIn(markerClass = [ExperimentalCamera2Interop::class])
 internal fun resetPhotoProcessing(control: CameraControl?) {
     if (control != null) runCatching { Camera2CameraControl.from(control).clearCaptureRequestOptions() }
 }
