@@ -1,0 +1,61 @@
+name: Signed APK emulator smoke test
+on:
+  push:
+    branches: ['qa/v0.10.5']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - name: Obtain original signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 53277042701 --repo abukaiser/AKAcam --name AKAcam-release --dir qa-apk
+          apk=$(find qa-apk -type f -name '*.apk' -print -quit)
+          test -n "$apk"
+          echo "d72348d5a502bd95b61b8de5409cc51db5d834a423eb8a3ec3840c79c873ede7  $apk" | sha256sum --check
+          echo "QA_APK=$PWD/$apk" >> "$GITHUB_ENV"
+      - name: Prepare emulator
+        run: |
+          sdkmanager --install "emulator" "system-images;android-35;google_apis;x86_64"
+          echo no | avdmanager create avd --force --name akacam_qa --package "system-images;android-35;google_apis;x86_64"
+          if [ -e /dev/kvm ]; then sudo chmod a+rw /dev/kvm; fi
+          emulator -avd akacam_qa -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-back emulated -camera-front emulated -no-snapshot > /tmp/emulator.log 2>&1 &
+          timeout 300 adb wait-for-device
+          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done'
+          adb shell input keyevent 82
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+      - name: Installed application smoke checks
+        run: |
+          adb install -g "$QA_APK"
+          python3 qa/smoke.py
+      - name: Collect diagnostics
+        if: always()
+        run: |
+          mkdir -p qa-results
+          adb logcat -d -t 5000 > qa-results/logcat.txt || true
+          adb exec-out screencap -p > qa-results/final.png || true
+          cp /tmp/emulator.log qa-results/ || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: emulator-qa-results
+          path: qa-results/
