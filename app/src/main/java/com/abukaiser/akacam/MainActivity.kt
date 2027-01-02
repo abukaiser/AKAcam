@@ -2,6 +2,17 @@ package com.abukaiser.akacam
 
 import android.Manifest
 import android.graphics.BitmapFactory
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import android.app.Activity
+import android.app.RecoverableSecurityException
+import androidx.activity.result.IntentSenderRequest
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import kotlinx.coroutines.asExecutor
 import android.media.MediaMetadataRetriever
 import android.os.Build
 import android.view.MotionEvent
@@ -125,6 +136,26 @@ class MainActivity : ComponentActivity() {
     private var captureBusy by mutableStateOf(false)
     private var pendingPhotoSaves by mutableIntStateOf(0)
     private val photoSaveMutex = Mutex()
+    private val captureExecutor = Dispatchers.IO.asExecutor()
+    private var photoRequestsApplied = false
+    private var deleteBusy by mutableStateOf(false)
+    private var deleteNotice by mutableStateOf("")
+    private var consentUris = emptyList<Uri>()
+    private var consentRemaining = emptyList<Uri>()
+    private val deleteConsent = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        val approved=consentUris; val remaining=consentRemaining
+        consentUris=emptyList();consentRemaining=emptyList()
+        if(result.resultCode==Activity.RESULT_OK) {
+            if(Build.VERSION.SDK_INT>=30) {
+                lifecycleScope.launch {
+                    val gone=withContext(Dispatchers.IO) { approved.filter { mediaExists(it)==false } }
+                    removeGalleryItems(gone)
+                    deleteBusy=false
+                    deleteNotice=if(gone.size==approved.size) "Deleted ${gone.size} item(s)." else "Some items could not be verified as deleted."
+                }
+            } else deleteMedia(approved+remaining,approved.toSet())
+        } else { deleteBusy=false;deleteNotice="Deletion cancelled." }
+    }
     private var video by mutableStateOf(false)
     private var pro by mutableStateOf(false)
     private var nightPro by mutableStateOf(false)
@@ -235,7 +266,7 @@ class MainActivity : ComponentActivity() {
     private fun connectCamera() {
         runCatching {
             controller.setEnabledUseCases(CameraController.IMAGE_CAPTURE)
-            controller.setImageCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+            controller.setImageCaptureMode(if(photoDetail=="Quality") ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY else ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
             controller.setImageCaptureResolutionSelector(photoResolution(maximumPhoto))
             controller.setVideoCaptureQualitySelector(videoSelector(Quality.HIGHEST))
             videoQuality = Quality.HIGHEST
@@ -408,10 +439,9 @@ class MainActivity : ComponentActivity() {
 
     private fun fileName() = "AKA_" + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
     private fun saveShot(uri: Uri, isVideo: Boolean, isRaw: Boolean = false) {
+        shots.removeAll { it.uri==uri }
         shots.add(0, Shot(uri, isVideo, isRaw))
-        getPreferences(MODE_PRIVATE).edit().putString("media", shots.joinToString("\n") {
-            (if (it.isVideo) "V|" else if (it.isRaw) "R|" else "P|") + it.uri.toString()
-        }).apply()
+        persistGallery()
         message = if (isVideo) "Video saved" else if (isRaw) "RAW file saved" else "Photo saved"
         val baseMessage = message
         if (!isRaw) lifecycleScope.launch {
@@ -438,6 +468,87 @@ class MainActivity : ComponentActivity() {
                     String.format(Locale.US,"Saved • %d × %d • %.1f MP",w,h,w.toDouble()*h/1000000)
             }
         }
+    }
+
+    private fun persistGallery() {
+        getPreferences(MODE_PRIVATE).edit().putString("media",shots.joinToString("\n") {
+            (if(it.isVideo) "V|" else if(it.isRaw) "R|" else "P|")+it.uri.toString()
+        }).apply()
+    }
+
+    // null means permission/provider failure, not proof of deletion.
+    private fun mediaExists(uri:Uri):Boolean? = try {
+        contentResolver.query(uri,arrayOf(MediaStore.MediaColumns._ID),null,null,null)?.use { it.moveToFirst() }
+    } catch(_:Exception) { null }
+
+    private fun removeGalleryItems(uris:Collection<Uri>) {
+        if(uris.isEmpty()) return
+        shots.removeAll { it.uri in uris }
+        persistGallery()
+    }
+
+    private suspend fun refreshGallery() {
+        val list=shots.map { it.uri }
+        val missing=withContext(Dispatchers.IO) { list.filter { mediaExists(it)==false } }
+        removeGalleryItems(missing)
+    }
+
+    // No unconfirmed deletion. Direct deletion works for owned captures. Other MediaStore
+    // items require the platform's consent (Android 10 single item; 11+ batch).
+    private fun deleteMedia(requested:List<Uri>,retried:Set<Uri> = emptySet()) {
+        val targets=requested.distinct().filter { uri -> shots.any { it.uri==uri } }
+        if(targets.isEmpty()) { deleteBusy=false;return }
+        deleteBusy=true
+        deleteNotice="Deleting selected items…"
+        lifecycleScope.launch {
+            val removed=mutableListOf<Uri>()
+            val protected=mutableListOf<Uri>()
+            var consent:android.app.PendingIntent?=null
+            var rest=emptyList<Uri>()
+            var failures=0
+            withContext(Dispatchers.IO) {
+                for((index,uri) in targets.withIndex()) {
+                    try {
+                        val count=contentResolver.delete(uri,null,null)
+                        if(count>0 || mediaExists(uri)==false) removed.add(uri) else failures++
+                    } catch(e:SecurityException) {
+                        if(uri in retried) { failures++;continue }
+                        if(Build.VERSION.SDK_INT>=30) protected.add(uri)
+                        else if(e is RecoverableSecurityException) {
+                            consent=e.userAction.actionIntent
+                            protected.add(uri)
+                            rest=targets.drop(index+1)
+                            break
+                        } else failures++
+                    } catch(_:Exception) { failures++ }
+                }
+            }
+            removeGalleryItems(removed)
+            if(protected.isNotEmpty()) {
+                try {
+                    val request=if(Build.VERSION.SDK_INT>=30) MediaStore.createDeleteRequest(contentResolver,protected) else consent
+                    requireNotNull(request)
+                    consentUris=protected.toList();consentRemaining=rest
+                    deleteNotice="Confirm deletion in Android."
+                    deleteConsent.launch(IntentSenderRequest.Builder(request.intentSender).build())
+                    return@launch
+                } catch(_:Exception) { failures+=protected.size;consentUris=emptyList();consentRemaining=emptyList() }
+            }
+            deleteBusy=false
+            deleteNotice=if(failures==0) "Deleted ${removed.size} item(s)." else "Deleted ${removed.size}; $failures could not be deleted."
+        }
+    }
+
+    private fun shareMedia(items:List<Shot>) {
+        if(items.isEmpty())return
+        runCatching {
+            val mime=if(items.all{it.isVideo}) "video/*" else if(items.none{it.isVideo}) "image/*" else "*/*"
+            val intent=if(items.size==1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM,items.first().uri)
+                else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM,ArrayList(items.map{it.uri}))
+            intent.type=mime
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            startActivity(Intent.createChooser(intent,"Share captures"))
+        }.onFailure { deleteNotice="Could not share captures." }
     }
 
     private fun applyExposureIndex(value: Int) {
@@ -540,61 +651,65 @@ class MainActivity : ComponentActivity() {
         val name = fileName() + ".jpg"
         message = "Capturing photo…"
         lifecycleScope.launch {
-            val processing = preparePhotoProcessing(controller.cameraInfo, controller.cameraControl, motion)
-            // Give the supported Camera2 requests a chance to reach the camera before capture.
             try {
-                if (processing != null) {
-                    repeat(if (quality) 25 else 6) { if (!processing.isDone) delay(40) }
-                }
-                if (selfie.enabled && exposure==0 && flash==ImageCapture.FLASH_MODE_OFF && !torch && !motion && android.os.SystemClock.elapsedRealtime()-lastManualFocus>5000 && (quality || android.os.SystemClock.elapsedRealtime()-lastAutoFaceMeter>1500)) meterSelfieFace(if(quality) 500L else 160L)
-                if (uncropped && (detail == "Smart" || quality) && !motion && flash == ImageCapture.FLASH_MODE_OFF && !torch) {
-                    takeComputationalPhoto(name,selfie,quality)
+                // In fast modes let the OEM use its normal still-capture pipeline, without
+                // per-shot session option churn or blocking PreviewView bitmap readback.
+                photoRequestsApplied=quality || motion
+                val processing=if(photoRequestsApplied) preparePhotoProcessing(controller.cameraInfo,controller.cameraControl,motion) else null
+                if(processing!=null) repeat(if(quality) 10 else 3) { if(!processing.isDone) delay(40) }
+                if(quality && selfie.enabled && exposure==0 && flash==ImageCapture.FLASH_MODE_OFF && !torch && !motion &&
+                    android.os.SystemClock.elapsedRealtime()-lastManualFocus>5000) meterSelfieFace(240L)
+                if(uncropped && quality && !motion && flash==ImageCapture.FLASH_MODE_OFF && !torch) {
+                    takeComputationalPhoto(name,selfie,true)
                     return@launch
                 }
-                if (uncropped) {
-                    controller.takePicture(ContextCompat.getMainExecutor(this@MainActivity),
-                        object : ImageCapture.OnImageCapturedCallback() {
-                            override fun onCaptureSuccess(image: ImageProxy) {
-                                val data = try {
-                                    require(image.format == android.graphics.ImageFormat.JPEG) { "JPEG capture unavailable" }
-                                    val buffer = image.planes[0].buffer
-                                    buffer.rewind()
-                                    ByteArray(buffer.remaining()).also { buffer.get(it) } to image.imageInfo.rotationDegrees
-                                } catch (e: Exception) {
-                                    photoFailed(e.localizedMessage); null
-                                } finally { image.close() }
-                                if (data != null) {
-                                    enqueuePhotoSave {
-                                        saveQualityPhoto(applicationContext, name, enhance, data.first, data.second,selfie=selfie) to null
-                                    }
-                                }
-                            }
-                            override fun onError(exception: ImageCaptureException) = photoFailed(exception.localizedMessage)
-                        })
+                if(uncropped) {
+                    val data=awaitFullJpeg()
+                    enqueuePhotoSave {
+                        var fallback=false
+                        val uri=saveQualityPhoto(applicationContext,name,enhance,data.first,data.second,selfie=selfie,
+                            fast=!quality,onFastFallback={fallback=true})
+                        uri to if(fallback) "Saved original · processing limit" else null
+                    }
                 } else {
-                    // Explicit 16:9 and 1:1 choices retain CameraX's viewport crop.
-                    val file = File.createTempFile("aka-crop-", ".jpg", cacheDir)
-                    try {
-                        controller.takePicture(ImageCapture.OutputFileOptions.Builder(file).build(),
-                            ContextCompat.getMainExecutor(this@MainActivity), object : ImageCapture.OnImageSavedCallback {
-                                override fun onImageSaved(result: ImageCapture.OutputFileResults) {
-                                    enqueuePhotoSave(cleanup={file.delete()}) {
-                                        saveQualityPhoto(applicationContext, name, enhance, existing = file,selfie=selfie) to null
-                                    }
-                                }
-                                override fun onError(exception: ImageCaptureException) { file.delete(); photoFailed(exception.localizedMessage) }
-                            })
-                    } catch (e: Exception) { file.delete(); throw e }
+                    val file=awaitCroppedJpeg()
+                    enqueuePhotoSave(cleanup={file.delete()}) {
+                        var fallback=false
+                        val uri=saveQualityPhoto(applicationContext,name,enhance,existing=file,selfie=selfie,
+                            fast=!quality,onFastFallback={fallback=true})
+                        uri to if(fallback) "Saved original · processing limit" else null
+                    }
                 }
-            } catch (e: CancellationException) { finishPhotoCapture(); throw e }
-            catch (e: Exception) { photoFailed(e.localizedMessage) }
+            } catch(e:TimeoutCancellationException) { recoverPhotoCamera() }
+            catch(e:CancellationException) { finishPhotoCapture();throw e }
+            catch(e:Exception) { photoFailed(e.localizedMessage) }
         }
     }
 
-    private suspend fun awaitFullJpeg(): Pair<ByteArray,Int> = withTimeout(10000) {
+    private suspend fun awaitCroppedJpeg():File {
+        val file=File.createTempFile("aka-crop-", ".jpg",cacheDir)
+        try {
+            return withTimeout(8000) {
+                suspendCancellableCoroutine { continuation ->
+                    controller.takePicture(ImageCapture.OutputFileOptions.Builder(file).build(),captureExecutor,
+                        object:ImageCapture.OnImageSavedCallback {
+                            override fun onImageSaved(result:ImageCapture.OutputFileResults) {
+                                if(continuation.isActive) continuation.resume(file) else file.delete()
+                            }
+                            override fun onError(exception:ImageCaptureException) {
+                                file.delete()
+                                if(continuation.isActive) continuation.resumeWithException(exception)
+                            }
+                        })
+                }
+            }
+        } catch(e:Throwable) { file.delete();throw e }
+    }
+
+    private suspend fun awaitFullJpeg(): Pair<ByteArray,Int> = withTimeout(8000) {
         suspendCancellableCoroutine { continuation ->
             try {
-                controller.takePicture(ContextCompat.getMainExecutor(this@MainActivity),
+                controller.takePicture(captureExecutor,
                     object : ImageCapture.OnImageCapturedCallback() {
                         override fun onCaptureSuccess(image: ImageProxy) {
                             try {
@@ -606,6 +721,8 @@ class MainActivity : ComponentActivity() {
                                 continuation.resume(data to image.imageInfo.rotationDegrees)
                             } catch(e: Exception) {
                                 if(continuation.isActive) continuation.resumeWithException(e)
+                            } catch(e:OutOfMemoryError) {
+                                if(continuation.isActive) continuation.resumeWithException(IllegalStateException("Not enough memory for full photo"))
                             } finally { image.close() }
                         }
                         override fun onError(exception: ImageCaptureException) {
@@ -700,7 +817,7 @@ class MainActivity : ComponentActivity() {
                 result.uri to ("Saved · ${result.width} × ${result.height} · ${result.used}/${captured.size} frames" +
                     (if(result.hdr) " · HDR" else if(!result.processed) " · original" else ""))
             }
-        } catch(e: TimeoutCancellationException) { message="Photo capture timed out." }
+        } catch(e: TimeoutCancellationException) { recoverPhotoCamera() }
         catch(e: CancellationException) { throw e }
         catch(e: Exception) { message=e.localizedMessage ?: "Smart photo failed." }
         finally {
@@ -736,8 +853,17 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun finishPhotoCapture() {
-        resetPhotoProcessing(controller.cameraControl)
+        if(photoRequestsApplied) resetPhotoProcessing(controller.cameraControl)
+        photoRequestsApplied=false
         captureBusy = false
+    }
+
+    private fun recoverPhotoCamera() {
+        finishPhotoCapture()
+        ready=false
+        message="Capture timed out · restarting camera"
+        runCatching { controller.unbind() }
+        if(!isDestroyed && !isFinishing) connectCamera()
     }
 
     private fun photoFailed(reason: String?) {
@@ -786,8 +912,31 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
+    @Composable
+    private fun GalleryImage(uri:Uri,size:Int,modifier:Modifier,crop:Boolean) {
+        val image by produceState<Bitmap?>(null,uri,size) {
+            value=null
+            value=withContext(Dispatchers.IO) {
+                try {
+                    if(size<=320) contentResolver.loadThumbnail(uri,android.util.Size(size,size),null)
+                    else ImageDecoder.decodeBitmap(ImageDecoder.createSource(contentResolver,uri)) { decoder,info,_ ->
+                        decoder.allocator=ImageDecoder.ALLOCATOR_SOFTWARE
+                        val s=info.size
+                        val scale=minOf(1f,size.toFloat()/maxOf(s.width,s.height))
+                        decoder.setTargetSize((s.width*scale).toInt().coerceAtLeast(1),(s.height*scale).toInt().coerceAtLeast(1))
+                    }
+                } catch(_:Exception) { null } catch(_:OutOfMemoryError) { null }
+            }
+        }
+        val bitmap=image
+        if(bitmap!=null) Image(bitmap.asImageBitmap(),contentDescription=null,modifier=modifier,
+            contentScale=if(crop) ContentScale.Crop else ContentScale.Fit)
+        else Box(modifier.background(Surface),contentAlignment=Alignment.Center) { CameraGlyph("gallery",Color.Gray,Modifier.size(20.dp)) }
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     @Composable
+    @OptIn(ExperimentalFoundationApi::class)
     private fun CameraScreen() {
         var grid by remember { mutableStateOf(false) }
         var controlsOpen by remember { mutableStateOf(false) }
@@ -807,6 +956,17 @@ class MainActivity : ComponentActivity() {
         var galleryPaused by remember { mutableStateOf(false) }
         var selected by remember { mutableStateOf<Shot?>(null) }
         var editor by remember { mutableStateOf<Shot?>(null) }
+        var selecting by remember { mutableStateOf(false) }
+        var selectedUris by remember { mutableStateOf(setOf<Uri>()) }
+        var confirmDelete by remember { mutableStateOf(emptyList<Uri>()) }
+        var infoItem by remember { mutableStateOf<Shot?>(null) }
+        LaunchedEffect(shots.size) {
+            val current=shots.map{it.uri}.toSet()
+            selectedUris=selectedUris.intersect(current)
+            if(selected?.uri?.let{it !in current}==true) selected=null
+        }
+        fun toggleSelection(uri:Uri) { selectedUris=if(uri in selectedUris) selectedUris-uri else selectedUris+uri }
+        fun exitSelection() { selecting=false;selectedUris=emptySet() }
         val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
             if (uri != null) {
                 val type = contentResolver.getType(uri).orEmpty()
@@ -823,6 +983,7 @@ class MainActivity : ComponentActivity() {
                 controller.unbind()
                 ready = false
                 galleryPaused = true
+                refreshGallery()
             } else if (galleryPaused) {
                 galleryPaused = false
                 video = false
@@ -830,7 +991,8 @@ class MainActivity : ComponentActivity() {
             }
         }
         BackHandler(gallery || selected != null) {
-            if (selected != null) selected = null else gallery = false
+            if(deleteBusy) return@BackHandler
+            if(selected!=null) selected=null else if(selecting) exitSelection() else gallery=false
         }
         LaunchedEffect(count) {
             if (count > 0) {
@@ -861,55 +1023,88 @@ class MainActivity : ComponentActivity() {
         Column(Modifier.fillMaxSize().background(Background).then(if(gallery) Modifier.systemBarsPadding() else Modifier),
             verticalArrangement = Arrangement.spacedBy(2.dp)) {
             if (gallery) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { if (selected != null) selected = null else gallery = false }) { Text("Back") }
-                    Text(if (selected == null) "${shots.size} captures" else "Preview",modifier=Modifier.weight(1f))
-                    if (selected == null) TextButton(onClick = { importPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }) { Text("Import") }
-                    else if (selected?.isRaw == false) Button(onClick = { editor = selected }) { Text("Edit") }
+                val item=selected
+                if(confirmDelete.isNotEmpty()) AlertDialog(
+                    onDismissRequest={confirmDelete=emptyList()},
+                    title={Text("Delete ${confirmDelete.size} item(s)?")},
+                    text={Text("This permanently deletes the selected photos or videos from device storage, not just this list.")},
+                    confirmButton={TextButton(onClick={
+                        val targets=confirmDelete;confirmDelete=emptyList()
+                        deleteMedia(targets);exitSelection()
+                    }){Text("Delete",color=Color(0xFFFF7777))}},
+                    dismissButton={TextButton(onClick={confirmDelete=emptyList()}){Text("Cancel")}})
+                infoItem?.let { shot ->
+                    val details by produceState("Loading…",shot.uri) {
+                        value=withContext(Dispatchers.IO) {
+                            runCatching {
+                                contentResolver.query(shot.uri,arrayOf(MediaStore.MediaColumns.DISPLAY_NAME,MediaStore.MediaColumns.SIZE,MediaStore.MediaColumns.WIDTH,MediaStore.MediaColumns.HEIGHT,MediaStore.MediaColumns.RELATIVE_PATH),null,null,null)?.use { c ->
+                                    if(c.moveToFirst()) "${c.getString(0)}\n${c.getInt(2)} × ${c.getInt(3)}\n${String.format(Locale.US,"%.2f MB",c.getLong(1)/1000000.0)}\n${c.getString(4)}" else "File unavailable"
+                                } ?: "File unavailable"
+                            }.getOrDefault("File information unavailable")
+                        }
+                    }
+                    AlertDialog(onDismissRequest={infoItem=null},title={Text("File information")},text={Text(details)},confirmButton={TextButton(onClick={infoItem=null}){Text("Close")}})
                 }
-                val item = selected
-                if (item != null) {
-                    if (item.isVideo) AndroidView(factory = { context ->
-                        VideoView(context).apply { setVideoURI(item.uri); setOnPreparedListener { start() } }
-                    }, modifier = Modifier.fillMaxSize())
-                    else if (item.isRaw) Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically) {
+                    TextButton(enabled=!deleteBusy,onClick={if(item!=null) selected=null else if(selecting) exitSelection() else gallery=false}){Text("Back")}
+                    Text(if(item!=null) "Preview" else if(selecting) "${selectedUris.size} selected" else "${shots.size} captures",modifier=Modifier.weight(1f),fontWeight=FontWeight.SemiBold)
+                    if(item==null && selecting) TextButton(enabled=!deleteBusy,onClick={
+                        selectedUris=if(selectedUris.size==shots.size) emptySet() else shots.map{it.uri}.toSet()
+                    }){Text(if(selectedUris.size==shots.size) "Clear all" else "Select all")}
+                    else if(item==null) {
+                        TextButton(enabled=shots.isNotEmpty() && !deleteBusy,onClick={selecting=true}){Text("Select")}
+                        TextButton(enabled=!deleteBusy,onClick={importPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))}){Text("Import")}
+                    }
+                }
+                if(deleteBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if(deleteNotice.isNotBlank()) Text(deleteNotice,color=Color.LightGray,fontSize=12.sp,modifier=Modifier.padding(horizontal=16.dp,vertical=4.dp))
+                if(selecting && item==null) Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),horizontalArrangement=Arrangement.SpaceEvenly) {
+                    TextButton(enabled=selectedUris.isNotEmpty() && !deleteBusy,onClick={shareMedia(shots.filter{it.uri in selectedUris})}){Text("Share")}
+                    TextButton(enabled=selectedUris.isNotEmpty() && !deleteBusy,onClick={confirmDelete=selectedUris.toList()}){Text("Delete",color=if(selectedUris.isNotEmpty()) Color(0xFFFF7777) else Color.Gray)}
+                }
+                if(item!=null) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),horizontalArrangement=Arrangement.SpaceEvenly) {
+                        TextButton(enabled=!deleteBusy,onClick={shareMedia(listOf(item))}){Text("Share")}
+                        TextButton(enabled=!deleteBusy && !item.isRaw,onClick={editor=item}){Text("Edit")}
+                        TextButton(enabled=!deleteBusy,onClick={infoItem=item}){Text("Info")}
+                        TextButton(enabled=!deleteBusy,onClick={confirmDelete=listOf(item.uri)}){Text("Delete",color=Color(0xFFFF7777))}
+                    }
+                    if(item.isVideo) key(item.uri) { AndroidView(factory={context ->
+                        VideoView(context).apply{setVideoURI(item.uri);setOnPreparedListener{start()}}
+                    },modifier=Modifier.weight(1f).fillMaxWidth()) }
+                    else if(item.isRaw) Column(Modifier.fillMaxWidth().padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally) {
                         Text("RAW / DNG")
                         Text("Open this unprocessed photo in a RAW-compatible editor.")
-                        Button(onClick = {
-                            runCatching {
-                                val intent = Intent(Intent.ACTION_VIEW).setDataAndType(item.uri, "image/x-adobe-dng")
-                                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                startActivity(Intent.createChooser(intent, "Open RAW photo"))
-                            }.onFailure { message = "No RAW viewer available." }
-                        }) { Text("Open DNG") }
-                    }
-                    else AndroidView(factory = { context ->
-                        ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_CENTER; setImageURI(item.uri) }
-                    }, modifier = Modifier.fillMaxSize())
-                } else if (shots.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(if (message.isBlank()) "Your captures will appear here." else message)
-                } else LazyVerticalGrid(columns = GridCells.Fixed(3), contentPadding = PaddingValues(3.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    items(shots) { shot ->
+                        Button(onClick={runCatching {
+                            val intent=Intent(Intent.ACTION_VIEW).setDataAndType(item.uri,"image/x-adobe-dng").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            startActivity(Intent.createChooser(intent,"Open RAW photo"))
+                        }.onFailure{deleteNotice="No RAW viewer available."}}){Text("Open DNG")}
+                    } else GalleryImage(item.uri,1920,Modifier.weight(1f).fillMaxWidth(),false)
+                } else if(shots.isEmpty()) Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center) {
+                    Text("Your captures will appear here.")
+                } else LazyVerticalGrid(columns=GridCells.Fixed(3),contentPadding=PaddingValues(4.dp),
+                    verticalArrangement=Arrangement.spacedBy(4.dp),horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                    items(shots,key={it.uri.toString()}) { shot ->
+                        val checked=shot.uri in selectedUris
                         Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(8.dp)).background(Surface)
-                            .clickable { selected = shot }, contentAlignment = Alignment.Center) {
-                            if (shot.isVideo) Text("▶ VIDEO", color = Lime)
-                            else if (shot.isRaw) Text("RAW / DNG", color = Lime)
-                            else AndroidView(factory = { context ->
-                                ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
-                            }, update = { view ->
-                                runCatching { view.setImageBitmap(contentResolver.loadThumbnail(shot.uri, android.util.Size(320, 320), null)) }
-                                    .onFailure { view.setImageDrawable(null) }
-                            }, modifier = Modifier.fillMaxSize())
+                            .border(if(checked) 3.dp else 0.dp,if(checked) Lime else Color.Transparent,RoundedCornerShape(8.dp))
+                            .combinedClickable(enabled=!deleteBusy,onClick={if(selecting) toggleSelection(shot.uri) else selected=shot},
+                                onLongClick={selecting=true;selectedUris=selectedUris+shot.uri}),contentAlignment=Alignment.Center) {
+                            if(shot.isRaw) Text("RAW / DNG",color=Lime) else GalleryImage(shot.uri,320,Modifier.fillMaxSize(),true)
+                            if(shot.isVideo) Text("▶",color=Color.White,modifier=Modifier.align(Alignment.BottomStart).padding(8.dp).background(Color.Black.copy(alpha=.7f),RoundedCornerShape(4.dp)).padding(4.dp))
+                            if(selecting) Box(Modifier.align(Alignment.TopEnd).padding(7.dp).size(25.dp)
+                                .background(if(checked) Lime else Color.Black.copy(alpha=.6f),CircleShape).border(1.dp,Color.White,CircleShape),contentAlignment=Alignment.Center) {
+                                if(checked) Text("✓",color=Color.Black,fontWeight=FontWeight.Bold)
+                            }
                         }
                     }
                 }
                 return@Column
             }
-            val busy = captureBusy || recordingActive || count > 0 || nightRequestPending || pendingPhotoSaves > 0
+            val busy = captureBusy || recordingActive || count > 0 || nightRequestPending
             val canChange = ready && !busy
             fun openCreative(night: Boolean, superRes: Boolean = false) {
-                if (!canChange) return
+                if (!canChange || pendingPhotoSaves>0) { if(pendingPhotoSaves>0) message="Wait for pending photos before opening advanced modes.";return }
                 if (nightVideo) toggleNightVideoMode(false)
                 if (torch) controller.enableTorch(false)
                 controller.unbind()
@@ -1012,7 +1207,7 @@ class MainActivity : ComponentActivity() {
                     }
                 } else Button(onClick = { cameraPermission.launch(Manifest.permission.CAMERA) }) { Text("Enable camera") }
                 if((visibleMessage.isNotBlank() || pendingPhotoSaves>0) && !controlsOpen && !recordingActive) {
-                    Text(if(!captureBusy && pendingPhotoSaves>0) "Processing "+pendingPhotoSaves+" photo"+(if(pendingPhotoSaves>1) "s" else "") else visibleMessage,color=Color.White,fontSize=11.sp,maxLines=3,modifier=Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top=64.dp,start=12.dp,end=12.dp).background(Color.Black.copy(alpha=.78f),RoundedCornerShape(8.dp)).padding(horizontal=12.dp,vertical=7.dp))
+                    Text(if(!captureBusy && pendingPhotoSaves>0) if(pendingPhotoSaves>=2) "Saving 2 photos · please wait" else "Saving photo · camera ready" else visibleMessage,color=Color.White,fontSize=11.sp,maxLines=3,modifier=Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top=64.dp,start=12.dp,end=12.dp).background(Color.Black.copy(alpha=.78f),RoundedCornerShape(8.dp)).padding(horizontal=12.dp,vertical=7.dp))
                 }
 
             }
@@ -1099,21 +1294,23 @@ class MainActivity : ComponentActivity() {
                         Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                             listOf("Smart","Enhanced","Quality","Natural").forEach { detail ->
                                 CameraChoice(detail,photoDetail==detail,canChange && !sensorPhoto) {
+                                    runCatching { controller.setImageCaptureMode(if(detail=="Quality") ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY else ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY) }
+                                        .onFailure { message="Camera mode unavailable";return@CameraChoice }
                                     photoDetail=detail
                                     getPreferences(MODE_PRIVATE).edit().putString("photoDetailV10",detail).apply()
                                 }
                             }
                         }
                         Text(when(photoDetail) {
-                            "Smart" -> "Fast adaptive capture: 1–3 frames according to light and motion, with highlight recovery when needed."
+                            "Smart" -> "Fast single-frame adaptive capture. Use Quality for multi-frame HDR or Night for very dark scenes."
                             "Quality" -> "Three-frame noise reduction and highlight recovery. Hold steady; flash, crop or motion priority use single-frame enhancement."
-                            "Enhanced" -> "Fast single-frame capture with full-resolution adaptive color and detail processed in the background."
+                            "Enhanced" -> "Fast full-resolution enhancement. If processing exceeds its budget, keep the original instead."
                             else -> "Preserve original camera JPEG and fine texture."
                         },color=Color.LightGray,fontSize=11.sp)
                         if(front) {
                             Text("Intelligent selfie",color=Lime,fontSize=12.sp,fontWeight=FontWeight.SemiBold)
                             Row(verticalAlignment=Alignment.CenterVertically) {
-                                Text("Face-aware exposure & tone",color=Color.White,fontSize=12.sp,modifier=Modifier.weight(1f))
+                                Text("Face-aware tone (Quality: exposure too)",color=Color.White,fontSize=12.sp,modifier=Modifier.weight(1f))
                                 Switch(checked=selfieAware,onCheckedChange={selfieAware=it;getPreferences(MODE_PRIVATE).edit().putBoolean("selfieAware",it).apply()},enabled=canChange && !sensorPhoto && photoDetail!="Natural")
                             }
                             Row(verticalAlignment=Alignment.CenterVertically) {
@@ -1162,14 +1359,14 @@ class MainActivity : ComponentActivity() {
             Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically) {
                 CameraMode("Photo",!video,canChange,Modifier.weight(1f)) { controlsOpen=false; setVideoMode(false) }
                 CameraMode("Video",video,canChange,Modifier.weight(1f)) { controlsOpen=false; setVideoMode(true) }
-                CameraMode("Night",false,canChange,Modifier.weight(1f)) { controlsOpen=false; openCreative(true) }
-                CameraMode("Pro",false,canChange,Modifier.weight(1f)) {
+                CameraMode("Night",false,canChange && pendingPhotoSaves==0,Modifier.weight(1f)) { controlsOpen=false; openCreative(true) }
+                CameraMode("Pro",false,canChange && pendingPhotoSaves==0,Modifier.weight(1f)) {
                     controlsOpen=false
                     if(nightVideo) toggleNightVideoMode(false)
                     if(torch) controller.enableTorch(false)
                     controller.unbind();ready=false;nightPro=false;pro=true
                 }
-                CameraMode("Modes",false,canChange,Modifier.weight(1f)) { controlsOpen=false; openCreative(false) }
+                CameraMode("Modes",false,canChange && pendingPhotoSaves==0,Modifier.weight(1f)) { controlsOpen=false; openCreative(false) }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal=24.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically) {
                 val last=shots.firstOrNull()
@@ -1177,14 +1374,11 @@ class MainActivity : ComponentActivity() {
                     Box(Modifier.size(49.dp).clip(RoundedCornerShape(9.dp)).background(Surface)
                         .border(1.dp,Color(0xFF555555),RoundedCornerShape(9.dp)).semantics { contentDescription="Open gallery" }
                         .clickable(enabled=!busy) { controlsOpen=false;gallery=true }, contentAlignment=Alignment.Center) {
-                        if(last != null && !last.isRaw) AndroidView(factory={ context ->
-                            ImageView(context).apply { scaleType=ImageView.ScaleType.CENTER_CROP }
-                        },update={view->runCatching { view.setImageBitmap(contentResolver.loadThumbnail(last.uri,android.util.Size(160,160),null)) }
-                            .onFailure { view.setImageDrawable(null) }},modifier=Modifier.fillMaxSize())
+                        if(last != null && !last.isRaw) GalleryImage(last.uri,160,Modifier.fillMaxSize(),true)
                         else CameraGlyph("gallery",Color.White,Modifier.size(22.dp))
                     }
                 }
-                val shutterEnabled=ready && (recordingActive || (!captureBusy && count==0 && !nightRequestPending && pendingPhotoSaves<2))
+                val shutterEnabled=ready && (recordingActive || (!captureBusy && count==0 && !nightRequestPending && (video || pendingPhotoSaves<2)))
                 val shutterScale by animateFloatAsState(if(blink) .86f else 1f,tween(150),label="shutter press")
                 Box(Modifier.size(76.dp).border(2.dp,if(shutterEnabled) Color.White else Color.Gray,CircleShape)
                     .clip(CircleShape).semantics { contentDescription=if(recordingActive) "Stop recording" else if(video) "Record video" else "Take photo" }

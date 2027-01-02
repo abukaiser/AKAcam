@@ -362,6 +362,88 @@ internal fun renderComputationalPhoto(context:Context,frames:List<NightFrame>,ni
     }
 }
 
+
+// Fast single-frame path: use four cardinal neighbors with a conservative edge
+// gate. No downsampling of output, no per-pixel allocations or synthetic detail.
+// Preserve strong edges and use an integer-weighted chroma and luma average.
+internal fun fastCleanPixel(center:Int,left:Int,right:Int,above:Int,below:Int,iso:Int):Int {
+    val y=smartLuma(center);val r=red(center);val g=green(center);val b=blue(center)
+    val gate=if(iso>=2000) 24 else if(iso>=800) 17 else 10
+    val gradient=maxOf(abs(smartLuma(left)-smartLuma(right)),abs(smartLuma(above)-smartLuma(below)))
+    if(gradient>gate*2) return center
+    var rr=r*4;var gg=g*4;var bb=b*4;var weight=4
+    // Inline loop over scalar neighbors to avoid allocating a new array for every pixel.
+    for(i in 0..3) {
+        val p=when(i){0->left;1->right;2->above;else->below}
+        if(abs(smartLuma(p)-y)>gate) continue
+        if(maxOf(abs(red(p)-r),abs(green(p)-g),abs(blue(p)-b))>gate*2+8)continue
+        rr+=red(p);gg+=green(p);bb+=blue(p);weight++
+    }
+    val ar=rr/weight;val ag=gg/weight;val ab=bb/weight
+    val ay=(77*ar+150*ag+29*ab) ushr 8
+    val correction=(y-ay)*3/4
+    return rgb(ar+correction,ag+correction,ab+correction)
+}
+
+// Time limit is cooperative between rows; platform decode/encode may take longer.
+// A missed budget returns the untouched original rather than partial output.
+internal fun renderFastPhoto(context:Context,original:File,selfie:SelfieOptions):File? {
+    val deadline=android.os.SystemClock.elapsedRealtime()+3500L
+    var output:Bitmap?=null
+    var temp:File?=null
+    try {
+        val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
+        BitmapFactory.decodeFile(original.absolutePath,bounds)
+        val w=bounds.outWidth;val h=bounds.outHeight
+        val rt=Runtime.getRuntime()
+        val available=rt.maxMemory()-(rt.totalMemory()-rt.freeMemory())
+        if(w<3||h<3||w.toLong()*h*4+16L*1024*1024>available*2/3)return null
+        val noise=iso(original)
+        val profile=sample(original,noise,false)?.profile ?: return null
+        val masks=if(selfie.enabled) detectSelfieMasks(original) else emptyList()
+        val image=BitmapFactory.decodeFile(original.absolutePath,BitmapFactory.Options().apply{
+            inMutable=true;inPreferredConfig=Bitmap.Config.ARGB_8888
+        }) ?: return null
+        output=image
+        var top=IntArray(w);var mid=IntArray(w);var bottom=IntArray(w)
+        val row=IntArray(w)
+        image.getPixels(mid,0,w,0,0,w,1);mid.copyInto(top)
+        for(y in 0 until h) {
+            if(y%16==0 && android.os.SystemClock.elapsedRealtime()>deadline)return null
+            if(y+1<h)image.getPixels(bottom,0,w,0,y+1,w,1)else mid.copyInto(bottom)
+            val fy=y.toFloat()/h
+            for(x in 0 until w) {
+                val center=mid[x]
+                val cleaned=fastCleanPixel(center,mid[(x-1).coerceAtLeast(0)],mid[(x+1).coerceAtMost(w-1)],top[x],bottom[x],noise)
+                var face=0f
+                if(masks.isNotEmpty()) {
+                    val fx=x.toFloat()/w
+                    for(mask in masks) if(abs(fy-mask.y)<mask.ry && abs(fx-mask.x)<mask.rx) face=maxOf(face,mask.weight(fx,fy))
+                }
+                // Keep adjustable beauty in the fast path; small edge-gated luma change only.
+                val beauty=if(face>0f && selfie.beauty>0) {
+                    val y0=smartLuma(center);val y1=smartLuma(cleaned)
+                    val blend=((y1-y0)*face*selfie.beauty.coerceIn(0,100)/100f).roundToInt()
+                    rgb(red(cleaned)+blend,green(cleaned)+blend,blue(cleaned)+blend)
+                } else cleaned
+                val color=adaptiveColorPixel(beauty,profile,face)
+                row[x]=if(selfie.enabled && face>0f) selfieTonePixel(color,face) else color
+            }
+            image.setPixels(row,0,w,0,y,w,1)
+            val old=top;top=mid;mid=bottom;bottom=old
+        }
+        if(android.os.SystemClock.elapsedRealtime()>deadline)return null
+        val file=File.createTempFile("aka-fast-", ".jpg",context.cacheDir)
+        temp=file
+        check(file.outputStream().use{image.compress(Bitmap.CompressFormat.JPEG,98,it)})
+        copyExif(original,file)
+        temp=null
+        return file
+    } catch(_:Exception){return null}
+    catch(_:OutOfMemoryError){return null}
+    finally { output?.recycle();temp?.delete() }
+}
+
 internal fun saveComputationalPhoto(context:Context,frames:List<NightFrame>, name:String,night:Boolean,selfie:SelfieOptions=SelfieOptions()):ComputedSave {
     require(frames.isNotEmpty())
     val rendered=renderComputationalPhoto(context,frames,night,selfie)
