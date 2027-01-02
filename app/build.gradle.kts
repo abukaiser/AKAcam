@@ -14,8 +14,8 @@ android {
         applicationId = "com.abukaiser.akacam"
         minSdk = 29
         targetSdk = 35
-        versionCode = 27
-        versionName = "0.10.2"
+        versionCode = 28
+        versionName = "0.10.3"
     }
     signingConfigs {
         if (!releaseStorePath.isNullOrBlank() && !releaseStorePassword.isNullOrBlank()) {

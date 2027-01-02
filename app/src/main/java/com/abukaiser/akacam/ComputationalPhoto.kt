@@ -45,6 +45,35 @@ internal fun needsHighlightBracket(file:File):Boolean = runCatching {
     highlights>p.size/150 && shadows>p.size/10
 }.getOrDefault(false)
 
+
+// Use measured capture ISO and downsampled luminance, never the preview dimensions.
+// A low-risk scene needs only one reference; dark/noisy scenes keep temporal fusion.
+internal data class FastCapturePlan(val frames:Int,val bracket:Boolean)
+internal fun chooseFastCapture(iso:Int,median:Int,shadows:Float,highlights:Float,quality:Boolean):FastCapturePlan {
+    val hdr=highlights>1f/150f && shadows>.10f
+    val frames=when {
+        quality -> 3
+        median<65 || (iso>=2400 && median<105) || shadows>.60f -> 3
+        hdr || iso>=1600 || median<100 || shadows>.35f -> 2
+        else -> 1
+    }
+    return FastCapturePlan(frames,hdr)
+}
+internal fun planFastCapture(file:File,quality:Boolean):FastCapturePlan = runCatching {
+    val p=sample(file)?.luma ?: return@runCatching FastCapturePlan(if(quality) 3 else 2,false)
+    chooseFastCapture(iso(file),median(p),p.count{it<75}.toFloat()/p.size,
+        p.count{it>=243}.toFloat()/p.size,quality)
+}.getOrDefault(FastCapturePlan(if(quality) 3 else 2,false))
+
+// Stop extending the burst if sparse, exposure-normalized frames disagree.
+internal fun fastCaptureMotion(first:File,second:File):Boolean = runCatching {
+    val a=sample(first) ?: return@runCatching false
+    val b=sample(second) ?: return@runCatching false
+    if(a.w!=b.w || a.h!=b.h) return@runCatching true
+    val shift=smartAlign(a.luma,b.luma,a.w,a.h,gain(a,b),radius=4)
+    shift.error>14f
+}.getOrDefault(false)
+
 // Search sparse image samples, minimizing robust exposure-normalized luma error.
 internal fun smartAlign(ref:IntArray, other:IntArray, w:Int,h:Int, gain:Float, radius:Int=10):SmartShift {
     if(w<2*radius+8 || h<2*radius+8 || ref.size!=w*h || other.size!=ref.size)
@@ -221,11 +250,12 @@ internal fun renderComputationalPhoto(context:Context,frames:List<NightFrame>,ni
         output=image
         val noise=iso(original)
         val refSample=sample(original,noise,night) ?: return null
-        val ref=BitmapRegionDecoder.newInstance(original.absolutePath,false) ?: return null
+        val ref=if(frames.size>1) BitmapRegionDecoder.newInstance(original.absolutePath,false) else null
         reference=ref
         val orientation=exifOrientation(original)
         val threshold=if(noise>=1600) 32 else if(noise>=800) 25 else 18
         for(frame in frames.drop(1).take(5)){
+            if(ref==null) break
             if(exifOrientation(frame.file)!=orientation)continue
             val other=sample(frame.file) ?: continue
             if(other.w!=refSample.w||other.h!=refSample.h)continue
@@ -245,7 +275,7 @@ internal fun renderComputationalPhoto(context:Context,frames:List<NightFrame>,ni
         val accepted=LongArray(candidates.size)
         var hdrPixels=0L
         val stripeHeight=128
-        for(y in 0 until h step stripeHeight){
+        if(candidates.isNotEmpty()) for(y in 0 until h step stripeHeight){
             val rows=minOf(stripeHeight,h-y)
             val pixels=IntArray(w*rows);image.getPixels(pixels,0,w,0,y,w,rows)
             val stripes=candidates.map { c ->

@@ -11,6 +11,10 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.scale
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlin.math.roundToInt
@@ -119,6 +123,8 @@ class MainActivity : ComponentActivity() {
     private var hasFlash by mutableStateOf(false)
     private var ready by mutableStateOf(false)
     private var captureBusy by mutableStateOf(false)
+    private var pendingPhotoSaves by mutableIntStateOf(0)
+    private val photoSaveMutex = Mutex()
     private var video by mutableStateOf(false)
     private var pro by mutableStateOf(false)
     private var nightPro by mutableStateOf(false)
@@ -136,6 +142,7 @@ class MainActivity : ComponentActivity() {
     private var selfieBeauty by mutableIntStateOf(0)
     private var selfiePreview: PreviewView? = null
     private var lastManualFocus = 0L
+    private var lastAutoFaceMeter = 0L
     private var motionPhoto by mutableStateOf(false)
     private var fullVideoPreview by mutableStateOf(true)
     private var focusPoint by mutableStateOf<Offset?>(null)
@@ -169,7 +176,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         updates = AppUpdates(this)
-        photoDetail = getPreferences(MODE_PRIVATE).getString("photoDetailV10","Smart")?.takeIf { it in listOf("Natural","Enhanced","Smart") } ?: "Smart"
+        photoDetail = getPreferences(MODE_PRIVATE).getString("photoDetailV10","Smart")?.takeIf { it in listOf("Natural","Enhanced","Smart","Quality") } ?: "Smart"
         selfieAware = getPreferences(MODE_PRIVATE).getBoolean("selfieAware",true)
         selfieMirror = getPreferences(MODE_PRIVATE).getBoolean("selfieMirror",false)
         selfieBeauty = getPreferences(MODE_PRIVATE).getInt("selfieBeauty",0).coerceIn(0,100)
@@ -513,7 +520,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun takePhoto() {
-        if (!ready || captureBusy || video) return
+        if (!ready || captureBusy || video || pendingPhotoSaves >= 2) return
         if(sensorPhoto) {
             val mode=photoCapabilities.native
             if(mode != null && frame=="4:3" && kotlin.math.abs(zoom-1f)<.05f && flash==ImageCapture.FLASH_MODE_OFF && !torch && exposure==0) {
@@ -525,7 +532,9 @@ class MainActivity : ComponentActivity() {
         shutterPulse++
         captureBusy = true
         val uncropped = frame == "Full" || frame == "4:3"
-        val enhance = photoDetail != "Natural"
+        val detail = photoDetail
+        val enhance = detail != "Natural"
+        val quality = detail == "Quality"
         val selfie = SelfieOptions(front && selfieAware && enhance,front && selfieMirror,selfieBeauty,front)
         val motion = motionPhoto
         val name = fileName() + ".jpg"
@@ -535,11 +544,11 @@ class MainActivity : ComponentActivity() {
             // Give the supported Camera2 requests a chance to reach the camera before capture.
             try {
                 if (processing != null) {
-                    repeat(25) { if (!processing.isDone) delay(40) }
+                    repeat(if (quality) 25 else 6) { if (!processing.isDone) delay(40) }
                 }
-                if (selfie.enabled && exposure==0 && flash==ImageCapture.FLASH_MODE_OFF && !torch && !motion && android.os.SystemClock.elapsedRealtime()-lastManualFocus>5000) meterSelfieFace()
-                if (uncropped && photoDetail == "Smart" && !motion && flash == ImageCapture.FLASH_MODE_OFF && !torch) {
-                    takeComputationalPhoto(name,selfie)
+                if (selfie.enabled && exposure==0 && flash==ImageCapture.FLASH_MODE_OFF && !torch && !motion && android.os.SystemClock.elapsedRealtime()-lastManualFocus>5000 && (quality || android.os.SystemClock.elapsedRealtime()-lastAutoFaceMeter>1500)) meterSelfieFace(if(quality) 500L else 160L)
+                if (uncropped && (detail == "Smart" || quality) && !motion && flash == ImageCapture.FLASH_MODE_OFF && !torch) {
+                    takeComputationalPhoto(name,selfie,quality)
                     return@launch
                 }
                 if (uncropped) {
@@ -555,16 +564,8 @@ class MainActivity : ComponentActivity() {
                                     photoFailed(e.localizedMessage); null
                                 } finally { image.close() }
                                 if (data != null) {
-                                    lifecycleScope.launch {
-                                        try {
-                                            message = "Saving full-resolution photo…"
-                                            val uri = withContext(Dispatchers.IO) {
-                                                saveQualityPhoto(this@MainActivity, name, enhance, data.first, data.second,selfie=selfie)
-                                            }
-                                            saveShot(uri, false)
-                                        } catch (e: CancellationException) { throw e }
-                                        catch (e: Exception) { message = e.localizedMessage ?: "Photo save failed." }
-                                        finally { finishPhotoCapture() }
+                                    enqueuePhotoSave {
+                                        saveQualityPhoto(applicationContext, name, enhance, data.first, data.second,selfie=selfie) to null
                                     }
                                 }
                             }
@@ -577,15 +578,8 @@ class MainActivity : ComponentActivity() {
                         controller.takePicture(ImageCapture.OutputFileOptions.Builder(file).build(),
                             ContextCompat.getMainExecutor(this@MainActivity), object : ImageCapture.OnImageSavedCallback {
                                 override fun onImageSaved(result: ImageCapture.OutputFileResults) {
-                                    lifecycleScope.launch {
-                                        try {
-                                            val uri = withContext(Dispatchers.IO) {
-                                                saveQualityPhoto(this@MainActivity, name, enhance, existing = file,selfie=selfie)
-                                            }
-                                            saveShot(uri, false)
-                                        } catch (e: CancellationException) { throw e }
-                                        catch (e: Exception) { message = e.localizedMessage ?: "Photo save failed." }
-                                        finally { file.delete(); finishPhotoCapture() }
+                                    enqueuePhotoSave(cleanup={file.delete()}) {
+                                        saveQualityPhoto(applicationContext, name, enhance, existing = file,selfie=selfie) to null
                                     }
                                 }
                                 override fun onError(exception: ImageCaptureException) { file.delete(); photoFailed(exception.localizedMessage) }
@@ -622,7 +616,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private suspend fun meterSelfieFace() {
+    private suspend fun meterSelfieFace(settleMs:Long) {
         val preview=selfiePreview ?: return
         if(!preview.isAttachedToWindow || preview.width<=0 || preview.height<=0)return
         try {
@@ -637,17 +631,19 @@ class MainActivity : ComponentActivity() {
                 .setAutoCancelDuration(5,TimeUnit.SECONDS).build()
             if(info.isFocusMeteringSupported(action)) {
                 control.startFocusAndMetering(action)
-                delay(500)
+                lastAutoFaceMeter=android.os.SystemClock.elapsedRealtime()
+                delay(settleMs)
             }
         } catch(e:CancellationException){throw e}
         catch(_:Exception){ /* standard AE remains available */ }
         catch(_:OutOfMemoryError){ /* optional preview analysis */ }
     }
 
-    private suspend fun takeComputationalPhoto(name: String,selfie:SelfieOptions) {
+    private suspend fun takeComputationalPhoto(name: String,selfie:SelfieOptions,quality:Boolean) {
         val frames=mutableListOf<NightFrame>()
         val originalEv=exposure
         var bracketRequested=false
+        var handedOff=false
         suspend fun acquire(bracket: Boolean) {
             val (data,rotation)=awaitFullJpeg()
             val file=File.createTempFile("aka-smart-", ".jpg",cacheDir)
@@ -659,16 +655,23 @@ class MainActivity : ComponentActivity() {
         try {
             message="Smart photo · hold steady"
             acquire(false)
+            val plan=withContext(Dispatchers.IO) { planFastCapture(frames.first().file,quality) }
+            var moving=false
             // A failed extra shot must not discard the successfully captured reference.
-            for (i in 2..3) {
-                message="Smart capture · $i/3"
-                try { acquire(false) }
+            for (i in 2..plan.frames) {
+                message="Smart capture · $i/${plan.frames}"
+                try {
+                    acquire(false)
+                    if(!quality && i < plan.frames && withContext(Dispatchers.IO) {
+                        fastCaptureMotion(frames.first().file,frames.last().file)
+                    }) { moving=true; break }
+                }
                 catch(e: TimeoutCancellationException) { break }
                 catch(e: CancellationException) { throw e }
                 catch(_: Exception) { break }
             }
             val bracketIndex=if(exposureStep>0f) (originalEv-(1f/exposureStep).roundToInt().coerceAtLeast(1)).coerceAtLeast(exposureMin) else originalEv
-            if(frames.size>=2 && bracketIndex<originalEv && withContext(Dispatchers.IO) { needsHighlightBracket(frames.first().file) || (selfie.enabled && runCatching { selfieFaceNeedsBracket(frames.first().file) }.getOrDefault(false)) }) {
+            if(!moving && frames.size>=2 && bracketIndex<originalEv && (plan.bracket || (quality && selfie.enabled && withContext(Dispatchers.IO) { runCatching { selfieFaceNeedsBracket(frames.first().file) }.getOrDefault(false) }))) {
                 val control=controller.cameraControl
                 if(control!=null) {
                     bracketRequested=true
@@ -686,20 +689,49 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            message="Combining detail and reducing noise…"
-            val result=withContext(Dispatchers.IO) {
-                saveComputationalPhoto(this@MainActivity,frames,name,false,selfie)
+            if(bracketRequested) {
+                runCatching { controller.cameraControl?.setExposureCompensationIndex(originalEv) }
+                bracketRequested=false
             }
-            saveShot(result.uri,false)
-            message="Saved · ${result.width} × ${result.height} · ${result.used}/${frames.size} frames" +
-                (if(result.hdr) " · HDR" else if(!result.processed) " · original" else "")
+            val captured=frames.toList()
+            handedOff=true
+            enqueuePhotoSave(cleanup={captured.forEach { it.file.delete() }}) {
+                val result=saveComputationalPhoto(applicationContext,captured,name,false,selfie)
+                result.uri to ("Saved · ${result.width} × ${result.height} · ${result.used}/${captured.size} frames" +
+                    (if(result.hdr) " · HDR" else if(!result.processed) " · original" else ""))
+            }
         } catch(e: TimeoutCancellationException) { message="Photo capture timed out." }
         catch(e: CancellationException) { throw e }
         catch(e: Exception) { message=e.localizedMessage ?: "Smart photo failed." }
         finally {
             if(bracketRequested) runCatching { controller.cameraControl?.setExposureCompensationIndex(originalEv) }
-            frames.forEach { it.file.delete() }
-            finishPhotoCapture()
+            if(!handedOff) {
+                frames.forEach { it.file.delete() }
+                finishPhotoCapture()
+            }
+        }
+    }
+
+    // Only one full-resolution renderer at a time; at most two accepted jobs.
+    // Finish an accepted save even if the activity is recreated while the process lives.
+    private fun enqueuePhotoSave(cleanup:()->Unit={}, save:()->Pair<Uri,String?>) {
+        pendingPhotoSaves++
+        finishPhotoCapture()
+        message="Photo captured · processing"
+        lifecycleScope.launch(start=CoroutineStart.UNDISPATCHED) {
+            try {
+                val result=withContext(NonCancellable) {
+                    photoSaveMutex.withLock { withContext(Dispatchers.IO) { try { save() } finally { cleanup() } } }
+                }
+                if(!isDestroyed) {
+                    val current=message
+                    saveShot(result.first,false)
+                    if(captureBusy || recordingActive) message=current
+                    else result.second?.let { message=it }
+                }
+            } catch(e:CancellationException) { throw e }
+            catch(e:Exception) { message=e.localizedMessage ?: "Photo save failed." }
+            finally { pendingPhotoSaves-- }
         }
     }
 
@@ -874,7 +906,7 @@ class MainActivity : ComponentActivity() {
                 }
                 return@Column
             }
-            val busy = captureBusy || recordingActive || count > 0 || nightRequestPending
+            val busy = captureBusy || recordingActive || count > 0 || nightRequestPending || pendingPhotoSaves > 0
             val canChange = ready && !busy
             fun openCreative(night: Boolean, superRes: Boolean = false) {
                 if (!canChange) return
@@ -979,8 +1011,8 @@ class MainActivity : ComponentActivity() {
 
                     }
                 } else Button(onClick = { cameraPermission.launch(Manifest.permission.CAMERA) }) { Text("Enable camera") }
-                if(visibleMessage.isNotBlank() && !controlsOpen && !recordingActive) {
-                    Text(visibleMessage,color=Color.White,fontSize=11.sp,maxLines=3,modifier=Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top=64.dp,start=12.dp,end=12.dp).background(Color.Black.copy(alpha=.78f),RoundedCornerShape(8.dp)).padding(horizontal=12.dp,vertical=7.dp))
+                if((visibleMessage.isNotBlank() || pendingPhotoSaves>0) && !controlsOpen && !recordingActive) {
+                    Text(if(!captureBusy && pendingPhotoSaves>0) "Processing "+pendingPhotoSaves+" photo"+(if(pendingPhotoSaves>1) "s" else "") else visibleMessage,color=Color.White,fontSize=11.sp,maxLines=3,modifier=Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top=64.dp,start=12.dp,end=12.dp).background(Color.Black.copy(alpha=.78f),RoundedCornerShape(8.dp)).padding(horizontal=12.dp,vertical=7.dp))
                 }
 
             }
@@ -1065,7 +1097,7 @@ class MainActivity : ComponentActivity() {
                         if(frame=="Full") Text("Full-screen preview; saved photo uses the full available 4:3 JPEG.",color=Color.LightGray,fontSize=11.sp)
                         Text("Photo detail",color=Color.White,fontSize=12.sp)
                         Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                            listOf("Smart","Natural","Enhanced").forEach { detail ->
+                            listOf("Smart","Enhanced","Quality","Natural").forEach { detail ->
                                 CameraChoice(detail,photoDetail==detail,canChange && !sensorPhoto) {
                                     photoDetail=detail
                                     getPreferences(MODE_PRIVATE).edit().putString("photoDetailV10",detail).apply()
@@ -1073,8 +1105,9 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         Text(when(photoDetail) {
-                            "Smart" -> "Adaptive scene color and detail, 3-frame noise reduction + highlight bracket when needed. Hold steady; flash, crop or motion priority use single-frame enhancement."
-                            "Enhanced" -> "Single-frame adaptive daylight, indoor or low-light color and detail."
+                            "Smart" -> "Fast adaptive capture: 1–3 frames according to light and motion, with highlight recovery when needed."
+                            "Quality" -> "Three-frame noise reduction and highlight recovery. Hold steady; flash, crop or motion priority use single-frame enhancement."
+                            "Enhanced" -> "Fast single-frame capture with full-resolution adaptive color and detail processed in the background."
                             else -> "Preserve original camera JPEG and fine texture."
                         },color=Color.LightGray,fontSize=11.sp)
                         if(front) {
@@ -1151,7 +1184,7 @@ class MainActivity : ComponentActivity() {
                         else CameraGlyph("gallery",Color.White,Modifier.size(22.dp))
                     }
                 }
-                val shutterEnabled=ready && (recordingActive || (!captureBusy && count==0 && !nightRequestPending))
+                val shutterEnabled=ready && (recordingActive || (!captureBusy && count==0 && !nightRequestPending && pendingPhotoSaves<2))
                 val shutterScale by animateFloatAsState(if(blink) .86f else 1f,tween(150),label="shutter press")
                 Box(Modifier.size(76.dp).border(2.dp,if(shutterEnabled) Color.White else Color.Gray,CircleShape)
                     .clip(CircleShape).semantics { contentDescription=if(recordingActive) "Stop recording" else if(video) "Record video" else "Take photo" }
