@@ -1,10 +1,7 @@
 package com.abukaiser.akacam
 
-import android.app.ActivityManager
 import android.content.ContentValues
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureRequest
 import android.media.ExifInterface
@@ -36,6 +33,9 @@ internal fun preparePhotoProcessing(info: CameraInfo?, control: CameraControl?, 
         if (camera.getCameraCharacteristic(CameraCharacteristics.COLOR_CORRECTION_AVAILABLE_ABERRATION_MODES)
                 ?.contains(CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE_HIGH_QUALITY) == true)
             options.setCaptureRequestOption(CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE, CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE_HIGH_QUALITY)
+        if (camera.getCameraCharacteristic(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES)
+                ?.contains(CaptureRequest.CONTROL_AWB_MODE_AUTO) == true)
+            options.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
         if (motion) {
             val range = camera.getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
                 ?.firstOrNull { it.lower == 30 && it.upper == 30 }
@@ -56,17 +56,9 @@ internal fun saveQualityPhoto(context: Context, name: String, enhance: Boolean,
     var enhanced: File? = null
     try {
         if (bytes != null) {
-            original.writeBytes(bytes)
-            // CameraX reports rotation independently of viewport crop. Keep full JPEG data and EXIF.
-            val exif = ExifInterface(original.absolutePath)
-            val orientation = when (rotation) { 90 -> 6; 180 -> 3; 270 -> 8; else -> 1 }
-            val old = exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, 0)
-            if (old != orientation && old !in listOf(2,4,5,7)) {
-                exif.setAttribute(ExifInterface.TAG_ORIENTATION, orientation.toString())
-                exif.saveAttributes()
-            }
+            writeFullPhotoJpeg(original,bytes,rotation)
         }
-        if (enhance) enhanced = enhanceJpeg(context, original)
+        if (enhance) enhanced = renderComputationalPhoto(context,listOf(NightFrame(original)),false)?.file
         val source = enhanced ?: original
         val resolver = context.contentResolver
         val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, ContentValues().apply {
@@ -119,61 +111,15 @@ internal fun detailPixel(center: Int, neighbors: IntArray): Int {
     return (0xff shl 24) or (channel(cr,r) shl 16) or (channel(cg,g) shl 8) or channel(cb,b)
 }
 
-private fun enhanceJpeg(context: Context, original: File): File? {
-    var bitmap: Bitmap? = null
-    var output: File? = null
-    try {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(original.absolutePath, bounds)
-        val pixels = bounds.outWidth.toLong() * bounds.outHeight
-        val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-        // Leave ample headroom on Android 10 and older/low-memory models.
-        val runtime = Runtime.getRuntime()
-        val available = runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory())
-        if (pixels <= 0 || pixels * 4 > minOf(available / 3, manager.memoryClass.toLong() * 1024 * 1024 / 3)) return null
-        bitmap = BitmapFactory.decodeFile(original.absolutePath, BitmapFactory.Options().apply {
-            inMutable = true; inPreferredConfig = Bitmap.Config.ARGB_8888
-        }) ?: return null
-        val image = bitmap
-        val width = image.width; val height = image.height
-        if (width < 3 || height < 3) return null
-        var top = IntArray(width); var mid = IntArray(width); var bottom = IntArray(width)
-        val row = IntArray(width); val neighbors = IntArray(8)
-        image.getPixels(top,0,width,0,0,width,1)
-        image.getPixels(mid,0,width,0,1,width,1)
-        for (y in 1 until height-1) {
-            image.getPixels(bottom,0,width,0,y+1,width,1)
-            row[0] = mid[0]; row[width-1] = mid[width-1]
-            for (x in 1 until width-1) {
-                neighbors[0]=top[x-1];neighbors[1]=top[x];neighbors[2]=top[x+1]
-                neighbors[3]=mid[x-1];neighbors[4]=mid[x+1]
-                neighbors[5]=bottom[x-1];neighbors[6]=bottom[x];neighbors[7]=bottom[x+1]
-                row[x]=detailPixel(mid[x],neighbors)
-            }
-            image.setPixels(row,0,width,0,y,width,1)
-            val old=top;top=mid;mid=bottom;bottom=old
-        }
-        val file = File.createTempFile("aka-detail-", ".jpg", context.cacheDir)
-        output = file
-        check(file.outputStream().use { image.compress(Bitmap.CompressFormat.JPEG, 98, it) })
-        val inputExif = ExifInterface(original.absolutePath)
-        val exif = ExifInterface(file.absolutePath)
-        for (tag in listOf("Orientation","Make","Model","DateTime","DateTimeOriginal","DateTimeDigitized",
-            "SubSecTime","SubSecTimeOriginal","SubSecTimeDigitized","ExposureTime","FNumber","PhotographicSensitivity",
-            "ISOSpeedRatings","FocalLength","FocalLengthIn35mmFilm","WhiteBalance","Flash","ExposureBiasValue",
-            "MeteringMode","GPSLatitude","GPSLatitudeRef","GPSLongitude","GPSLongitudeRef","GPSAltitude",
-            "GPSAltitudeRef","GPSDateStamp","GPSTimeStamp","GPSProcessingMethod")) {
-            inputExif.getAttribute(tag)?.let { exif.setAttribute(tag,it) }
-        }
+
+internal fun writeFullPhotoJpeg(original: File, bytes: ByteArray, rotation: Int) {
+    original.writeBytes(bytes)
+    // CameraX reports rotation independently of viewport crop. Keep full JPEG data and EXIF.
+    val exif = ExifInterface(original.absolutePath)
+    val orientation = when (rotation) { 90 -> 6; 180 -> 3; 270 -> 8; else -> 1 }
+    val old = exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, 0)
+    if (old != orientation && old !in listOf(2,4,5,7)) {
+        exif.setAttribute(ExifInterface.TAG_ORIENTATION, orientation.toString())
         exif.saveAttributes()
-        output = null
-        return file
-    } catch (_: Exception) {
-        return null
-    } catch (_: OutOfMemoryError) {
-        return null
-    } finally {
-        bitmap?.recycle()
-        output?.delete()
     }
 }

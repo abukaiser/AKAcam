@@ -87,6 +87,11 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeout
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import java.util.concurrent.TimeUnit
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -125,7 +130,7 @@ class MainActivity : ComponentActivity() {
     private var sensorPhoto by mutableStateOf(false)
     private var photoCapabilities by mutableStateOf(PhotoCapabilities(null,null,null))
     private var frame by mutableStateOf("Full")
-    private var enhancedPhoto by mutableStateOf(false)
+    private var photoDetail by mutableStateOf("Smart")
     private var motionPhoto by mutableStateOf(false)
     private var fullVideoPreview by mutableStateOf(true)
     private var focusPoint by mutableStateOf<Offset?>(null)
@@ -159,7 +164,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         updates = AppUpdates(this)
-        enhancedPhoto = getPreferences(MODE_PRIVATE).getBoolean("detailEnhancement", false)
+        photoDetail = getPreferences(MODE_PRIVATE).getString("photoDetailV10","Smart")?.takeIf { it in listOf("Natural","Enhanced","Smart") } ?: "Smart"
         motionPhoto = getPreferences(MODE_PRIVATE).getBoolean("motionPriority", false)
         controller = LifecycleCameraController(this)
         controller.zoomState.observe(this) { state ->
@@ -512,7 +517,7 @@ class MainActivity : ComponentActivity() {
         shutterPulse++
         captureBusy = true
         val uncropped = frame == "Full" || frame == "4:3"
-        val enhance = enhancedPhoto
+        val enhance = photoDetail != "Natural"
         val motion = motionPhoto
         val name = fileName() + ".jpg"
         message = "Capturing photo…"
@@ -522,6 +527,10 @@ class MainActivity : ComponentActivity() {
             try {
                 if (processing != null) {
                     repeat(25) { if (!processing.isDone) delay(40) }
+                }
+                if (uncropped && photoDetail == "Smart" && !motion && flash == ImageCapture.FLASH_MODE_OFF && !torch) {
+                    takeComputationalPhoto(name)
+                    return@launch
                 }
                 if (uncropped) {
                     controller.takePicture(ContextCompat.getMainExecutor(this@MainActivity),
@@ -575,6 +584,90 @@ class MainActivity : ComponentActivity() {
                 }
             } catch (e: CancellationException) { finishPhotoCapture(); throw e }
             catch (e: Exception) { photoFailed(e.localizedMessage) }
+        }
+    }
+
+    private suspend fun awaitFullJpeg(): Pair<ByteArray,Int> = withTimeout(10000) {
+        suspendCancellableCoroutine { continuation ->
+            try {
+                controller.takePicture(ContextCompat.getMainExecutor(this@MainActivity),
+                    object : ImageCapture.OnImageCapturedCallback() {
+                        override fun onCaptureSuccess(image: ImageProxy) {
+                            try {
+                                if (!continuation.isActive) return
+                                require(image.format == android.graphics.ImageFormat.JPEG) { "JPEG capture unavailable" }
+                                val buffer=image.planes[0].buffer
+                                buffer.rewind()
+                                val data=ByteArray(buffer.remaining()).also { buffer.get(it) }
+                                continuation.resume(data to image.imageInfo.rotationDegrees)
+                            } catch(e: Exception) {
+                                if(continuation.isActive) continuation.resumeWithException(e)
+                            } finally { image.close() }
+                        }
+                        override fun onError(exception: ImageCaptureException) {
+                            if(continuation.isActive) continuation.resumeWithException(exception)
+                        }
+                    })
+            } catch(e: Exception) { if(continuation.isActive) continuation.resumeWithException(e) }
+        }
+    }
+
+    private suspend fun takeComputationalPhoto(name: String) {
+        val frames=mutableListOf<NightFrame>()
+        val originalEv=exposure
+        var bracketRequested=false
+        suspend fun acquire(bracket: Boolean) {
+            val (data,rotation)=awaitFullJpeg()
+            val file=File.createTempFile("aka-smart-", ".jpg",cacheDir)
+            try {
+                withContext(Dispatchers.IO) { writeFullPhotoJpeg(file,data,rotation) }
+                frames.add(NightFrame(file,bracket))
+            } catch(e:Throwable) { file.delete(); throw e }
+        }
+        try {
+            message="Smart photo · hold steady"
+            acquire(false)
+            // A failed extra shot must not discard the successfully captured reference.
+            for (i in 2..3) {
+                message="Smart capture · $i/3"
+                try { acquire(false) }
+                catch(e: TimeoutCancellationException) { break }
+                catch(e: CancellationException) { throw e }
+                catch(_: Exception) { break }
+            }
+            val bracketIndex=if(exposureStep>0f) (originalEv-(1f/exposureStep).roundToInt().coerceAtLeast(1)).coerceAtLeast(exposureMin) else originalEv
+            if(frames.size>=2 && bracketIndex<originalEv && withContext(Dispatchers.IO) { needsHighlightBracket(frames.first().file) }) {
+                val control=controller.cameraControl
+                if(control!=null) {
+                    bracketRequested=true
+                    try {
+                        val future=control.setExposureCompensationIndex(bracketIndex)
+                        withContext(Dispatchers.IO) { future.get(2,TimeUnit.SECONDS) }
+                        delay(250)
+                        message="Smart HDR · highlight exposure"
+                        acquire(true)
+                    } catch(e: TimeoutCancellationException) { /* retain normal frames */ }
+                    catch(e: CancellationException) { throw e }
+                    catch(_: Exception) { /* retain normal frames */ }
+                    finally {
+                        runCatching { control.setExposureCompensationIndex(originalEv) }
+                    }
+                }
+            }
+            message="Combining detail and reducing noise…"
+            val result=withContext(Dispatchers.IO) {
+                saveComputationalPhoto(this@MainActivity,frames,name,false)
+            }
+            saveShot(result.uri,false)
+            message="Saved · ${result.width} × ${result.height} · ${result.used}/${frames.size} frames" +
+                (if(result.hdr) " · HDR" else if(!result.processed) " · original" else "")
+        } catch(e: TimeoutCancellationException) { message="Photo capture timed out." }
+        catch(e: CancellationException) { throw e }
+        catch(e: Exception) { message=e.localizedMessage ?: "Smart photo failed." }
+        finally {
+            if(bracketRequested) runCatching { controller.cameraControl?.setExposureCompensationIndex(originalEv) }
+            frames.forEach { it.file.delete() }
+            finishPhotoCapture()
         }
     }
 
@@ -789,6 +882,7 @@ class MainActivity : ComponentActivity() {
                                 var start=Offset.Zero
                                 var multi=false
                                 setOnTouchListener { view,event ->
+                                    if(captureBusy) return@setOnTouchListener true
                                     if(event.actionMasked==MotionEvent.ACTION_DOWN) { start=Offset(event.x,event.y); multi=false; zoomJob?.cancel() }
                                     if(event.pointerCount>1) { multi=true; sensorPhoto=false }
                                     if(event.actionMasked==MotionEvent.ACTION_UP && !multi && ready && !captureBusy &&
@@ -936,15 +1030,19 @@ class MainActivity : ComponentActivity() {
                         }
                         if(frame=="Full") Text("Full-screen preview; saved photo uses the full available 4:3 JPEG.",color=Color.LightGray,fontSize=11.sp)
                         Text("Photo detail",color=Color.White,fontSize=12.sp)
-                        Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                            CameraChoice("Natural",!enhancedPhoto,canChange && !sensorPhoto) {
-                                enhancedPhoto=false;getPreferences(MODE_PRIVATE).edit().putBoolean("detailEnhancement",false).apply()
-                            }
-                            CameraChoice("Enhanced",enhancedPhoto,canChange && !sensorPhoto) {
-                                enhancedPhoto=true;getPreferences(MODE_PRIVATE).edit().putBoolean("detailEnhancement",true).apply()
+                        Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                            listOf("Smart","Natural","Enhanced").forEach { detail ->
+                                CameraChoice(detail,photoDetail==detail,canChange && !sensorPhoto) {
+                                    photoDetail=detail
+                                    getPreferences(MODE_PRIVATE).edit().putString("photoDetailV10",detail).apply()
+                                }
                             }
                         }
-                        Text(if(enhancedPhoto) "Gentle edge-aware noise reduction; full resolution retained." else "Preserve original camera JPEG and fine texture.",color=Color.LightGray,fontSize=11.sp)
+                        Text(when(photoDetail) {
+                            "Smart" -> "3-frame noise reduction + automatic highlight bracket when needed. Hold steady; flash, crop or motion priority use single-frame enhancement."
+                            "Enhanced" -> "Adaptive single-frame noise reduction and natural tone."
+                            else -> "Preserve original camera JPEG and fine texture."
+                        },color=Color.LightGray,fontSize=11.sp)
                         Row(verticalAlignment=Alignment.CenterVertically) {
                             Text("Motion priority (more light recommended)",color=Color.White,fontSize=12.sp,modifier=Modifier.weight(1f))
                             Switch(checked=motionPhoto,onCheckedChange={motionPhoto=it;getPreferences(MODE_PRIVATE).edit().putBoolean("motionPriority",it).apply()},enabled=canChange && !sensorPhoto)
@@ -952,8 +1050,8 @@ class MainActivity : ComponentActivity() {
                     }
                     Row(verticalAlignment=Alignment.CenterVertically) {
                         Text(String.format(Locale.US,"%.1f×",zoom),modifier=Modifier.width(59.dp),color=Color.White,fontSize=13.sp)
-                        Slider(value=zoom.coerceIn(minZoom,maxZoom.coerceAtLeast(minZoom+.01f)),onValueChange={if(ready){ zoomJob?.cancel(); sensorPhoto=false;controller.setZoomRatio(it) }},
-                            valueRange=minZoom..maxZoom.coerceAtLeast(minZoom+.01f),enabled=ready && maxZoom>minZoom,modifier=Modifier.weight(1f).height(40.dp))
+                        Slider(value=zoom.coerceIn(minZoom,maxZoom.coerceAtLeast(minZoom+.01f)),onValueChange={if(canChange){ zoomJob?.cancel(); sensorPhoto=false;controller.setZoomRatio(it) }},
+                            valueRange=minZoom..maxZoom.coerceAtLeast(minZoom+.01f),enabled=canChange && maxZoom>minZoom,modifier=Modifier.weight(1f).height(40.dp))
                     }
                     if(exposureMax>exposureMin) Row(verticalAlignment=Alignment.CenterVertically) {
                         Text(String.format(Locale.US,"EV %+.1f",exposure*exposureStep),modifier=Modifier.width(59.dp),color=Color.White,fontSize=13.sp)
