@@ -914,9 +914,9 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun GalleryImage(uri:Uri,size:Int,modifier:Modifier,crop:Boolean) {
-        val image by produceState<Bitmap?>(null,uri,size) {
-            value=null
-            value=withContext(Dispatchers.IO) {
+        var image by remember(uri,size) { mutableStateOf<Bitmap?>(null) }
+        LaunchedEffect(uri,size) {
+            image=withContext(Dispatchers.IO) {
                 try {
                     if(size<=320) contentResolver.loadThumbnail(uri,android.util.Size(size,size),null)
                     else ImageDecoder.decodeBitmap(ImageDecoder.createSource(contentResolver,uri)) { decoder,info,_ ->
@@ -1034,8 +1034,9 @@ class MainActivity : ComponentActivity() {
                     }){Text("Delete",color=Color(0xFFFF7777))}},
                     dismissButton={TextButton(onClick={confirmDelete=emptyList()}){Text("Cancel")}})
                 infoItem?.let { shot ->
-                    val details by produceState("Loading…",shot.uri) {
-                        value=withContext(Dispatchers.IO) {
+                    var details by remember(shot.uri) { mutableStateOf("Loading…") }
+                    LaunchedEffect(shot.uri) {
+                        details=withContext(Dispatchers.IO) {
                             runCatching {
                                 contentResolver.query(shot.uri,arrayOf(MediaStore.MediaColumns.DISPLAY_NAME,MediaStore.MediaColumns.SIZE,MediaStore.MediaColumns.WIDTH,MediaStore.MediaColumns.HEIGHT,MediaStore.MediaColumns.RELATIVE_PATH),null,null,null)?.use { c ->
                                     if(c.moveToFirst()) "${c.getString(0)}\n${c.getInt(2)} × ${c.getInt(3)}\n${String.format(Locale.US,"%.2f MB",c.getLong(1)/1000000.0)}\n${c.getString(4)}" else "File unavailable"
