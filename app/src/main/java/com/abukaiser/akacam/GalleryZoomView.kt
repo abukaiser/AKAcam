@@ -37,19 +37,19 @@ internal class GalleryZoomView(context:Context):ImageView(context) {
 
     private fun resetZoom() {
         zoom=1f
-        val b=photo ?: return
-        if(width==0 || height==0)return
-        fit=min(width.toFloat()/b.width,height.toFloat()/b.height)
-        tx=(width-b.width*fit)/2f
-        ty=(height-b.height*fit)/2f
+        val d=drawable ?: return
+        if(width==0 || height==0 || d.intrinsicWidth<=0 || d.intrinsicHeight<=0)return
+        fit=min(width.toFloat()/d.intrinsicWidth,height.toFloat()/d.intrinsicHeight)
+        tx=(width-d.intrinsicWidth*fit)/2f
+        ty=(height-d.intrinsicHeight*fit)/2f
         applyMatrix()
     }
 
     private fun applyMatrix() {
-        val b=photo ?: return
+        val d=drawable ?: return
         val scale=fit*zoom
-        val w=b.width*scale
-        val h=b.height*scale
+        val w=d.intrinsicWidth*scale
+        val h=d.intrinsicHeight*scale
         tx=if(w<=width) (width-w)/2f else tx.coerceIn(width-w,0f)
         ty=if(h<=height) (height-h)/2f else ty.coerceIn(height-h,0f)
         transform.reset()

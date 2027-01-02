@@ -1,4 +1,4 @@
-# AKAcam — cloud development preview (0.7.1)
+# AKAcam — cloud development preview (0.10.6)
 
 An original professional Android camera app by Abu Kaiser. This repository contains the development previews, not a complete production release.
 
@@ -240,3 +240,12 @@ The update checker, downloads, release history and sharing now use the public `a
 - Enhanced and Smart use integer color tables per capture and row-local face masks to reduce CPU work; improve indoor and backlit shadow curve, protect highlights, stronger edge-aware high-ISO grain cleanup, and subtle low-ISO detail boost. Front face-aware tone and rear indoor portrait support; existing multi-frame Quality and Night remain available. No synthetic detail or forced native resolution.
 - Auto max remains highest compatible JPEG; Fast 12 MP is the existing standard stream choice preferred for capture rate. Shutter releases before background saving with the existing bounded queue; no extra burst in fast modes. Actual speed and image quality depend on camera HAL and require TECNO CL6 testing.
 - Android 10 minimum, package, permanent signing and update verification unchanged.
+
+
+## v0.10.6 — Android-wide compatibility preview
+
+- Select the front camera on Android devices reporting a front camera but no rear camera; retain capability checks for lens switching and advanced modes.
+- Clear capture-busy state even if the manufacturer's camera driver rejects resetting optional processing settings. Keep the existing capture timeout, background save queue and image-quality processing.
+- Gallery zoom uses drawable intrinsic dimensions for correct fit/pan across display densities. If high-resolution hardware bitmap decoding fails, retry with bounded 8 MP and 4 MP software previews; original saved photos are not modified.
+- Android 10 minimum, package ID, updater verification and pinned permanent signing certificate unchanged.
+- Compatibility branch passed compile, lint and unit tests. Android 10, 13, 15 and 16 emulator jobs were cancelled during virtual device preparation before runtime tests. This is a signed development preview, not a claim of verified support on every Android device. Real sensor performance and OEM camera behavior remain unverified.

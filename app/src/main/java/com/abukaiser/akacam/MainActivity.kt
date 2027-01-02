@@ -213,6 +213,12 @@ class MainActivity : ComponentActivity() {
         selfieBeauty = getPreferences(MODE_PRIVATE).getInt("selfieBeauty",0).coerceIn(0,100)
         motionPhoto = getPreferences(MODE_PRIVATE).getBoolean("motionPriority", false)
         controller = LifecycleCameraController(this)
+        // Front-only Android devices (including some tablets) must not bind a non-existent back lens.
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA) &&
+            packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FRONT)) {
+            front = true
+            controller.cameraSelector = CameraSelector.DEFAULT_FRONT_CAMERA
+        }
         controller.zoomState.observe(this) { state ->
             if (state != null) { zoom = state.zoomRatio; maxZoom = state.maxZoomRatio; minZoom = state.minZoomRatio }
         }
@@ -853,9 +859,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun finishPhotoCapture() {
-        if(photoRequestsApplied) resetPhotoProcessing(controller.cameraControl)
+        // Always release the shutter even if a vendor rejects resetting capture options.
+        val reset=photoRequestsApplied
         photoRequestsApplied=false
         captureBusy = false
+        if(reset) runCatching { resetPhotoProcessing(controller.cameraControl) }
     }
 
     private fun recoverPhotoCamera() {
@@ -941,10 +949,10 @@ class MainActivity : ComponentActivity() {
         var limited by remember(uri) { mutableStateOf(false) }
         LaunchedEffect(uri) {
             val result=withContext(Dispatchers.IO) {
-                fun decode(maxPixels:Long):Pair<Bitmap,Boolean>? = try {
+                fun decode(maxPixels:Long,hardware:Boolean):Pair<Bitmap,Boolean>? = try {
                     var scaled=false
                     val bitmap=ImageDecoder.decodeBitmap(ImageDecoder.createSource(contentResolver,uri)) { decoder,info,_ ->
-                        decoder.allocator=ImageDecoder.ALLOCATOR_HARDWARE
+                        decoder.allocator=if(hardware) ImageDecoder.ALLOCATOR_HARDWARE else ImageDecoder.ALLOCATOR_SOFTWARE
                         val w=info.size.width;val h=info.size.height
                         val scale=minOf(1.0,kotlin.math.sqrt(maxPixels.toDouble()/(w.toDouble()*h)),
                             8192.0/maxOf(w,h))
@@ -953,7 +961,7 @@ class MainActivity : ComponentActivity() {
                     }
                     bitmap to scaled
                 } catch(_:Exception){null} catch(_:OutOfMemoryError){null}
-                decode(24_000_000L) ?: decode(4_000_000L)
+                decode(24_000_000L,true) ?: decode(8_000_000L,false) ?: decode(4_000_000L,false)
             }
             image=result?.first;limited=result?.second==true;loading=false
         }
