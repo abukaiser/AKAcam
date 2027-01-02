@@ -187,3 +187,10 @@ The update checker, downloads, release history and sharing now use the public `a
 - Full-screen photo and video preview by default, with translucent top and bottom control overlays, gold active modes, and the status bar hidden on the main camera; restore it for gallery, editor, updates and other camera screens.
 - Retain photo framing choices and add a switch for full-screen video preview. Full framing can crop the preview and captured field of view; use 4:3 or native sensor/Super Resolution modes for maximum sensor framing. No changes to image processing or signing.
 - Keep v0.9.7's top-card update controls. Android 10 minimum unchanged. Real-device viewfinder, capture framing, and update testing remain necessary.
+
+
+## v0.9.9 — full-detail photo capture
+
+- Separate full-screen viewfinder crop from saved JPEG: Full and 4:3 save the full available JPEG stream at the selected zoom, without the screen-shaped crop. Explicit 16:9 and 1:1 still crop intentionally.
+- Request HAL-advertised high-quality noise reduction, edge processing and chromatic aberration correction. Natural retains the camera JPEG; optional Enhanced applies conservative edge-aware denoising at full dimensions with memory fallback. Optional Motion priority requests fixed 30 fps when supported; exposure remains device-controlled.
+- One published JPEG per shutter, transactional MediaStore save. Keep the existing full-screen UI, updater, Android 10 minimum and signing. Actual native resolution, image quality, shutter speed and low-light performance depend on the device; no claim of native 50/100 MP or stock-camera equivalence. Physical testing pending.

@@ -40,6 +40,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.ImageProxy
+import java.io.File
 import androidx.camera.video.MediaStoreOutputOptions
 import androidx.camera.video.Recording
 import androidx.camera.video.VideoRecordEvent
@@ -123,6 +125,8 @@ class MainActivity : ComponentActivity() {
     private var sensorPhoto by mutableStateOf(false)
     private var photoCapabilities by mutableStateOf(PhotoCapabilities(null,null,null))
     private var frame by mutableStateOf("Full")
+    private var enhancedPhoto by mutableStateOf(false)
+    private var motionPhoto by mutableStateOf(false)
     private var fullVideoPreview by mutableStateOf(true)
     private var focusPoint by mutableStateOf<Offset?>(null)
     private var focusToken by mutableIntStateOf(0)
@@ -155,6 +159,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         updates = AppUpdates(this)
+        enhancedPhoto = getPreferences(MODE_PRIVATE).getBoolean("detailEnhancement", false)
+        motionPhoto = getPreferences(MODE_PRIVATE).getBoolean("motionPriority", false)
         controller = LifecycleCameraController(this)
         controller.zoomState.observe(this) { state ->
             if (state != null) { zoom = state.zoomRatio; maxZoom = state.maxZoomRatio; minZoom = state.minZoomRatio }
@@ -505,27 +511,81 @@ class MainActivity : ComponentActivity() {
         }
         shutterPulse++
         captureBusy = true
-        val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, fileName() + ".jpg")
-            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/AKAcam")
+        val uncropped = frame == "Full" || frame == "4:3"
+        val enhance = enhancedPhoto
+        val motion = motionPhoto
+        val name = fileName() + ".jpg"
+        message = "Capturing photo…"
+        lifecycleScope.launch {
+            val processing = preparePhotoProcessing(controller.cameraInfo, controller.cameraControl, motion)
+            // Give the supported Camera2 requests a chance to reach the camera before capture.
+            try {
+                if (processing != null) {
+                    repeat(25) { if (!processing.isDone) delay(40) }
+                }
+                if (uncropped) {
+                    controller.takePicture(ContextCompat.getMainExecutor(this@MainActivity),
+                        object : ImageCapture.OnImageCapturedCallback() {
+                            override fun onCaptureSuccess(image: ImageProxy) {
+                                val data = try {
+                                    require(image.format == android.graphics.ImageFormat.JPEG) { "JPEG capture unavailable" }
+                                    val buffer = image.planes[0].buffer
+                                    buffer.rewind()
+                                    ByteArray(buffer.remaining()).also { buffer.get(it) } to image.imageInfo.rotationDegrees
+                                } catch (e: Exception) {
+                                    photoFailed(e.localizedMessage); null
+                                } finally { image.close() }
+                                if (data != null) {
+                                    lifecycleScope.launch {
+                                        try {
+                                            message = "Saving full-resolution photo…"
+                                            val uri = withContext(Dispatchers.IO) {
+                                                saveQualityPhoto(this@MainActivity, name, enhance, data.first, data.second)
+                                            }
+                                            saveShot(uri, false)
+                                        } catch (e: CancellationException) { throw e }
+                                        catch (e: Exception) { message = e.localizedMessage ?: "Photo save failed." }
+                                        finally { finishPhotoCapture() }
+                                    }
+                                }
+                            }
+                            override fun onError(exception: ImageCaptureException) = photoFailed(exception.localizedMessage)
+                        })
+                } else {
+                    // Explicit 16:9 and 1:1 choices retain CameraX's viewport crop.
+                    val file = File.createTempFile("aka-crop-", ".jpg", cacheDir)
+                    try {
+                        controller.takePicture(ImageCapture.OutputFileOptions.Builder(file).build(),
+                            ContextCompat.getMainExecutor(this@MainActivity), object : ImageCapture.OnImageSavedCallback {
+                                override fun onImageSaved(result: ImageCapture.OutputFileResults) {
+                                    lifecycleScope.launch {
+                                        try {
+                                            val uri = withContext(Dispatchers.IO) {
+                                                saveQualityPhoto(this@MainActivity, name, enhance, existing = file)
+                                            }
+                                            saveShot(uri, false)
+                                        } catch (e: CancellationException) { throw e }
+                                        catch (e: Exception) { message = e.localizedMessage ?: "Photo save failed." }
+                                        finally { file.delete(); finishPhotoCapture() }
+                                    }
+                                }
+                                override fun onError(exception: ImageCaptureException) { file.delete(); photoFailed(exception.localizedMessage) }
+                            })
+                    } catch (e: Exception) { file.delete(); throw e }
+                }
+            } catch (e: CancellationException) { finishPhotoCapture(); throw e }
+            catch (e: Exception) { photoFailed(e.localizedMessage) }
         }
-        val options = ImageCapture.OutputFileOptions.Builder(
-            contentResolver, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values
-        ).build()
-        runCatching {
-            controller.takePicture(options, ContextCompat.getMainExecutor(this),
-                object : ImageCapture.OnImageSavedCallback {
-                    override fun onImageSaved(result: ImageCapture.OutputFileResults) {
-                        captureBusy = false
-                        result.savedUri?.let { saveShot(it, false) }
-                    }
-                    override fun onError(exception: ImageCaptureException) {
-                        captureBusy = false
-                        message = exception.localizedMessage ?: "Photo failed."
-                    }
-                })
-        }.onFailure { captureBusy = false; message = it.localizedMessage ?: "Photo failed." }
+    }
+
+    private fun finishPhotoCapture() {
+        resetPhotoProcessing(controller.cameraControl)
+        captureBusy = false
+    }
+
+    private fun photoFailed(reason: String?) {
+        finishPhotoCapture()
+        message = reason ?: "Photo failed."
     }
 
     @SuppressLint("MissingPermission") // Audio permission is checked immediately before enabling audio.
@@ -874,7 +934,21 @@ class MainActivity : ComponentActivity() {
                             }
                             CameraChoice(if(timer==0) "Timer off" else "Timer "+timer+"s",timer>0,canChange) { timer=when(timer){0->3;3->10;else->0} }
                         }
-                        if(frame=="Full") Text("Full viewfinder may crop framing. Choose 4:3 for maximum sensor framing.",color=Color.LightGray,fontSize=11.sp)
+                        if(frame=="Full") Text("Full-screen preview; saved photo uses the full available 4:3 JPEG.",color=Color.LightGray,fontSize=11.sp)
+                        Text("Photo detail",color=Color.White,fontSize=12.sp)
+                        Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                            CameraChoice("Natural",!enhancedPhoto,canChange && !sensorPhoto) {
+                                enhancedPhoto=false;getPreferences(MODE_PRIVATE).edit().putBoolean("detailEnhancement",false).apply()
+                            }
+                            CameraChoice("Enhanced",enhancedPhoto,canChange && !sensorPhoto) {
+                                enhancedPhoto=true;getPreferences(MODE_PRIVATE).edit().putBoolean("detailEnhancement",true).apply()
+                            }
+                        }
+                        Text(if(enhancedPhoto) "Gentle edge-aware noise reduction; full resolution retained." else "Preserve original camera JPEG and fine texture.",color=Color.LightGray,fontSize=11.sp)
+                        Row(verticalAlignment=Alignment.CenterVertically) {
+                            Text("Motion priority (more light recommended)",color=Color.White,fontSize=12.sp,modifier=Modifier.weight(1f))
+                            Switch(checked=motionPhoto,onCheckedChange={motionPhoto=it;getPreferences(MODE_PRIVATE).edit().putBoolean("motionPriority",it).apply()},enabled=canChange && !sensorPhoto)
+                        }
                     }
                     Row(verticalAlignment=Alignment.CenterVertically) {
                         Text(String.format(Locale.US,"%.1f×",zoom),modifier=Modifier.width(59.dp),color=Color.White,fontSize=13.sp)
