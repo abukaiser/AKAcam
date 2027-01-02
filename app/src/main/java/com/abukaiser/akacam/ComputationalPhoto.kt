@@ -45,7 +45,7 @@ private fun sample(file:File):Sample? {
 }
 
 internal fun needsHighlightBracket(file:File):Boolean = runCatching {
-    val p=sample(file)?.luma ?: return false
+    val p=sample(file)?.luma ?: return@runCatching false
     val highlights=p.count { it>=243 }
     val shadows=p.count { it<75 }
     highlights>p.size/150 && shadows>p.size/10
