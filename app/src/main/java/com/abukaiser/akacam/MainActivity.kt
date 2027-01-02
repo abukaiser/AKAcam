@@ -66,6 +66,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -80,6 +81,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -118,7 +122,8 @@ class MainActivity : ComponentActivity() {
     private var maximumPhoto by mutableStateOf(true)
     private var sensorPhoto by mutableStateOf(false)
     private var photoCapabilities by mutableStateOf(PhotoCapabilities(null,null,null))
-    private var frame by mutableStateOf("4:3")
+    private var frame by mutableStateOf("Full")
+    private var fullVideoPreview by mutableStateOf(true)
     private var focusPoint by mutableStateOf<Offset?>(null)
     private var focusToken by mutableIntStateOf(0)
     private var exposureStep by mutableFloatStateOf(0f)
@@ -617,6 +622,14 @@ class MainActivity : ComponentActivity() {
                 count--
             }
         }
+        DisposableEffect(gallery, editor, showUpdates) {
+            val bars = WindowCompat.getInsetsController(window, window.decorView)
+            if (!gallery && editor == null && !showUpdates) {
+                bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                bars.hide(WindowInsetsCompat.Type.statusBars())
+            } else bars.show(WindowInsetsCompat.Type.statusBars())
+            onDispose { bars.show(WindowInsetsCompat.Type.statusBars()) }
+        }
         val editing = editor
         if (editing != null) {
             val onSaved: (Uri) -> Unit = { uri ->
@@ -628,7 +641,7 @@ class MainActivity : ComponentActivity() {
             else PhotoEditorScreen(this@MainActivity, editing.uri, onBack = { editor = null }, onSaved = onSaved)
             return
         }
-        Column(Modifier.fillMaxSize().background(Background).systemBarsPadding(),
+        Column(Modifier.fillMaxSize().background(Background).then(if(gallery) Modifier.systemBarsPadding() else Modifier),
             verticalArrangement = Arrangement.spacedBy(2.dp)) {
             if (gallery) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -701,41 +714,11 @@ class MainActivity : ComponentActivity() {
                         }){Text("Copy report")}
                     },dismissButton={TextButton(onClick={showDiagnostics=false}){Text("Close")}})
             }
-            Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.clip(RoundedCornerShape(6.dp)).clickable(enabled=canChange) { controlsOpen = !controlsOpen }
-                    .padding(horizontal=8.dp, vertical=10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (video) videoQualityLabel(videoQuality) else if(sensorPhoto) megapixelLabel(photoCapabilities.native?.jpeg) else if(maximumPhoto) "Auto max" else "12 MP target",
-                        fontSize=13.sp, fontWeight=FontWeight.SemiBold, color=Color.White)
-                    Spacer(Modifier.width(5.dp))
-                    CameraGlyph("chevron", Color.LightGray, Modifier.size(14.dp))
-                }
-                Spacer(Modifier.weight(1f))
-                if (!video) CameraAction(when(flash){ImageCapture.FLASH_MODE_OFF->"flashoff";ImageCapture.FLASH_MODE_AUTO->"flashauto";else->"flash"}, "Flash: " + when(flash) {
-                    ImageCapture.FLASH_MODE_ON -> "on"; ImageCapture.FLASH_MODE_AUTO -> "auto"; else -> "off"
-                }, selected=flash != ImageCapture.FLASH_MODE_OFF, enabled=hasFlash && canChange) {
-                    flash = when(flash) {
-                        ImageCapture.FLASH_MODE_OFF -> ImageCapture.FLASH_MODE_ON
-                        ImageCapture.FLASH_MODE_ON -> ImageCapture.FLASH_MODE_AUTO
-                        else -> ImageCapture.FLASH_MODE_OFF
-                    }
-                    controller.imageCaptureFlashMode = flash
-                    if(flash != ImageCapture.FLASH_MODE_OFF) sensorPhoto=false
-                }
-                CameraAction("torch", "Torch", selected=torch, enabled=hasFlash && !captureBusy && !nightVideo) { if(!torch) sensorPhoto=false; controller.enableTorch(!torch) }
-                CameraAction("grid", "Grid lines", selected=grid) { grid = !grid }
-                Box {
-                    CameraAction("more", if (updates.available != null) "More options · update available" else "More options", selected=updates.available!=null, enabled=!busy) { overflow = true }
-                    DropdownMenu(expanded=overflow,onDismissRequest={overflow=false}) {
-                        DropdownMenuItem(text={Text("Camera settings")},onClick={overflow=false;controlsOpen=true},enabled=canChange)
-                        DropdownMenuItem(text={Text(if(updates.available!=null) "Updates · new version" else "Updates")},onClick={overflow=false;controlsOpen=false;showUpdates=true})
-                    }
-                }
-            }
-            Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
                 if (cameraAllowed) {
                     BoxWithConstraints(Modifier.align(Alignment.Center).then(
-                        if(!video && frame=="Full") Modifier.fillMaxSize()
+                        if(if(video) fullVideoPreview else frame=="Full") Modifier.fillMaxSize()
                         else Modifier.aspectRatio(if(video) 9f/16f else when(frame) { "16:9"->9f/16f; "1:1"->1f; else->3f/4f })
                     )) {
                         AndroidView(factory = { context ->
@@ -794,41 +777,64 @@ class MainActivity : ComponentActivity() {
                         }
                         if(flashAlpha>.001f) Box(Modifier.fillMaxSize().background(Color.White.copy(alpha=flashAlpha)))
                         if(nightVideo) Text(if(lowLightWorking) "LOW LIGHT" else "EV ASSIST",
-                            color=Lime, fontSize=11.sp, modifier=Modifier.align(Alignment.TopStart).padding(12.dp)
+                            color=Lime, fontSize=11.sp, modifier=Modifier.align(Alignment.TopStart).statusBarsPadding().padding(top=64.dp,start=12.dp)
                                 .background(Color.Black.copy(alpha=.65f), RoundedCornerShape(4.dp)).padding(6.dp))
                         if(count > 0) Text(count.toString(), style=MaterialTheme.typography.displayLarge, color=Color.White,
                             modifier=Modifier.align(Alignment.Center))
-                        if(recordingActive) Row(Modifier.align(Alignment.TopCenter).padding(10.dp)
+                        if(recordingActive) Row(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top=64.dp)
                             .background(Color(0xFFB91C30),RoundedCornerShape(5.dp)).padding(horizontal=10.dp,vertical=5.dp),
                             verticalAlignment=Alignment.CenterVertically) {
                             Box(Modifier.size(7.dp).background(Color.White,CircleShape))
                             Spacer(Modifier.width(6.dp))
                             Text(String.format(Locale.US,"%02d:%02d",videoSeconds/60,videoSeconds%60),color=Color.White,fontSize=12.sp)
                         }
-                        if(ready && maxZoom > minZoom && !controlsOpen) Row(
-                            Modifier.align(Alignment.BottomCenter).padding(bottom=12.dp)
-                                .background(Color.Black.copy(alpha=.68f),RoundedCornerShape(28.dp)).padding(horizontal=4.dp,vertical=2.dp),
-                            verticalAlignment=Alignment.CenterVertically) {
-                            listOf(.5f,1f,2f,3f,5f).filter { it>=minZoom && it<=maxZoom }.forEach { factor ->
-                                val active=kotlin.math.abs(zoom-factor)<.08f
-                                val selection by animateColorAsState(if(active) Color.White.copy(alpha=.17f) else Color.Transparent,label="zoom selection")
-                                Box(Modifier.size(40.dp).clip(CircleShape)
-                                    .background(selection)
-                                    .clickable(enabled=ready && !captureBusy) { if(kotlin.math.abs(factor-1f)>.05f) sensorPhoto=false; smoothZoom(factor) },
-                                    contentAlignment=Alignment.Center) {
-                                    Text(String.format(Locale.US,if(factor%1f==0f) "%.0f×" else "%.1f×",factor),
-                                        color=if(active) Lime else Color.White, fontSize=12.sp, fontWeight=if(active) FontWeight.SemiBold else FontWeight.Normal)
-                                }
-                            }
-                        }
+
                     }
                 } else Button(onClick = { cameraPermission.launch(Manifest.permission.CAMERA) }) { Text("Enable camera") }
                 if(visibleMessage.isNotBlank() && !controlsOpen && !recordingActive) {
-                    Text(visibleMessage,color=Color.White,fontSize=11.sp,maxLines=3,modifier=Modifier.align(Alignment.TopCenter).padding(top=6.dp,start=12.dp,end=12.dp).background(Color.Black.copy(alpha=.78f),RoundedCornerShape(8.dp)).padding(horizontal=12.dp,vertical=7.dp))
+                    Text(visibleMessage,color=Color.White,fontSize=11.sp,maxLines=3,modifier=Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top=64.dp,start=12.dp,end=12.dp).background(Color.Black.copy(alpha=.78f),RoundedCornerShape(8.dp)).padding(horizontal=12.dp,vertical=7.dp))
                 }
-                if(controlsOpen) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+
+            }
+
+            Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha=.62f), Color.Transparent))).statusBarsPadding().displayCutoutPadding().height(56.dp).padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.clip(RoundedCornerShape(6.dp)).clickable(enabled=canChange) { controlsOpen = !controlsOpen }
+                    .padding(horizontal=8.dp, vertical=10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (video) videoQualityLabel(videoQuality) else if(sensorPhoto) megapixelLabel(photoCapabilities.native?.jpeg) else if(maximumPhoto) "Auto max" else "12 MP target",
+                        fontSize=13.sp, fontWeight=FontWeight.SemiBold, color=Color.White)
+                    Spacer(Modifier.width(5.dp))
+                    CameraGlyph("chevron", Color.LightGray, Modifier.size(14.dp))
+                }
+                Spacer(Modifier.weight(1f))
+                if (!video) CameraAction(when(flash){ImageCapture.FLASH_MODE_OFF->"flashoff";ImageCapture.FLASH_MODE_AUTO->"flashauto";else->"flash"}, "Flash: " + when(flash) {
+                    ImageCapture.FLASH_MODE_ON -> "on"; ImageCapture.FLASH_MODE_AUTO -> "auto"; else -> "off"
+                }, selected=flash != ImageCapture.FLASH_MODE_OFF, enabled=hasFlash && canChange) {
+                    flash = when(flash) {
+                        ImageCapture.FLASH_MODE_OFF -> ImageCapture.FLASH_MODE_ON
+                        ImageCapture.FLASH_MODE_ON -> ImageCapture.FLASH_MODE_AUTO
+                        else -> ImageCapture.FLASH_MODE_OFF
+                    }
+                    controller.imageCaptureFlashMode = flash
+                    if(flash != ImageCapture.FLASH_MODE_OFF) sensorPhoto=false
+                }
+                CameraAction("torch", "Torch", selected=torch, enabled=hasFlash && !captureBusy && !nightVideo) { if(!torch) sensorPhoto=false; controller.enableTorch(!torch) }
+                CameraAction("grid", "Grid lines", selected=grid) { grid = !grid }
+                Box {
+                    CameraAction("more", if (updates.available != null) "More options · update available" else "More options", selected=updates.available!=null, enabled=!busy) { overflow = true }
+                    DropdownMenu(expanded=overflow,onDismissRequest={overflow=false}) {
+                        DropdownMenuItem(text={Text("Camera settings")},onClick={overflow=false;controlsOpen=true},enabled=canChange)
+                        DropdownMenuItem(text={Text(if(updates.available!=null) "Updates · new version" else "Updates")},onClick={overflow=false;controlsOpen=false;showUpdates=true})
+                    }
+                }
+            }
+
+                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Color.Transparent,Color.Black.copy(alpha=.70f))))
+                    .navigationBarsPadding().displayCutoutPadding(), horizontalAlignment=Alignment.CenterHorizontally) {
+                if(controlsOpen) Column(Modifier.fillMaxWidth()
                     .clip(RoundedCornerShape(topStart=14.dp,topEnd=14.dp)).background(Color(0xF2161616))
-                    .heightIn(max=340.dp).verticalScroll(rememberScrollState()).padding(horizontal=16.dp,vertical=8.dp),
+                    .heightIn(max=280.dp).verticalScroll(rememberScrollState()).padding(horizontal=16.dp,vertical=8.dp),
                     verticalArrangement=Arrangement.spacedBy(2.dp)) {
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                         Text("Camera settings",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Medium,modifier=Modifier.weight(1f))
@@ -840,6 +846,10 @@ class MainActivity : ComponentActivity() {
                             (listOf(Quality.HIGHEST)+availableVideoQualities).distinct().forEach { quality ->
                                 CameraChoice(videoQualityLabel(quality), videoQuality==quality,canChange && !nightVideo) { changeVideoQuality(quality) }
                             }
+                        }
+                        Row(verticalAlignment=Alignment.CenterVertically) {
+                            Text("Full-screen viewfinder",color=Color.White,fontSize=13.sp,modifier=Modifier.weight(1f))
+                            Switch(checked=fullVideoPreview,onCheckedChange={fullVideoPreview=it;focusPoint=null},enabled=canChange)
                         }
                         Row(verticalAlignment=Alignment.CenterVertically) {
                             Text("Low-light video",color=Color.White,fontSize=13.sp,modifier=Modifier.weight(1f))
@@ -859,11 +869,12 @@ class MainActivity : ComponentActivity() {
                         TextButton(onClick={showDiagnostics=true},enabled=canChange) {Text("Camera diagnostics · copy report",fontSize=12.sp)}
                         TextButton(onClick={controlsOpen=false;showUpdates=true},enabled=!busy) {Text("App updates",fontSize=12.sp)}
                         Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                            listOf("4:3","16:9","1:1","Full").forEach { ratio ->
+                            listOf("Full","4:3","16:9","1:1").forEach { ratio ->
                                 CameraChoice(ratio,frame==ratio,canChange) { if(ratio!="4:3") sensorPhoto=false;frame=ratio;focusPoint=null }
                             }
                             CameraChoice(if(timer==0) "Timer off" else "Timer "+timer+"s",timer>0,canChange) { timer=when(timer){0->3;3->10;else->0} }
                         }
+                        if(frame=="Full") Text("Full viewfinder may crop framing. Choose 4:3 for maximum sensor framing.",color=Color.LightGray,fontSize=11.sp)
                     }
                     Row(verticalAlignment=Alignment.CenterVertically) {
                         Text(String.format(Locale.US,"%.1f×",zoom),modifier=Modifier.width(59.dp),color=Color.White,fontSize=13.sp)
@@ -877,7 +888,22 @@ class MainActivity : ComponentActivity() {
                         },valueRange=exposureMin.toFloat()..exposureMax.toFloat(),enabled=canChange && !nightVideo,modifier=Modifier.weight(1f).height(40.dp))
                     }
                 }
-            }
+                        if(ready && maxZoom > minZoom && !controlsOpen) Row(
+                            Modifier.padding(bottom=4.dp)
+                                .background(Color.Black.copy(alpha=.68f),RoundedCornerShape(28.dp)).padding(horizontal=4.dp,vertical=2.dp),
+                            verticalAlignment=Alignment.CenterVertically) {
+                            listOf(.5f,1f,2f,3f,5f).filter { it>=minZoom && it<=maxZoom }.forEach { factor ->
+                                val active=kotlin.math.abs(zoom-factor)<.08f
+                                val selection by animateColorAsState(if(active) Color.White.copy(alpha=.17f) else Color.Transparent,label="zoom selection")
+                                Box(Modifier.size(40.dp).clip(CircleShape)
+                                    .background(selection)
+                                    .clickable(enabled=ready && !captureBusy) { if(kotlin.math.abs(factor-1f)>.05f) sensorPhoto=false; smoothZoom(factor) },
+                                    contentAlignment=Alignment.Center) {
+                                    Text(String.format(Locale.US,if(factor%1f==0f) "%.0f×" else "%.1f×",factor),
+                                        color=if(active) Lime else Color.White, fontSize=12.sp, fontWeight=if(active) FontWeight.SemiBold else FontWeight.Normal)
+                                }
+                            }
+                        }
             Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically) {
                 CameraMode("Photo",!video,canChange,Modifier.weight(1f)) { controlsOpen=false; setVideoMode(false) }
                 CameraMode("Video",video,canChange,Modifier.weight(1f)) { controlsOpen=false; setVideoMode(true) }
@@ -917,7 +943,10 @@ class MainActivity : ComponentActivity() {
                     CameraAction("flip","Switch camera",enabled=canChange) { switchCamera() }
                 }
             }
-            Spacer(Modifier.height(5.dp))
+            Spacer(Modifier.height(12.dp))
+
+                }
+            }
 
         }
     }

@@ -181,3 +181,9 @@ The update checker, downloads, release history and sharing now use the public `a
 
 - Move Download, Install, Cancel and progress into the top of the scrollable update card, before release notes. Remove the bottom footer entirely; fit the dialog to system bars and add 64 dp scroll-end spacing. Return to the top after update checks.
 - Preserve permanent signing, verification, permissions and Android 10 minimum. A physical-device installation and a subsequent update are needed to validate the new layout.
+
+## v0.9.8 — immersive main camera viewfinder
+
+- Full-screen photo and video preview by default, with translucent top and bottom control overlays, gold active modes, and the status bar hidden on the main camera; restore it for gallery, editor, updates and other camera screens.
+- Retain photo framing choices and add a switch for full-screen video preview. Full framing can crop the preview and captured field of view; use 4:3 or native sensor/Super Resolution modes for maximum sensor framing. No changes to image processing or signing.
+- Keep v0.9.7's top-card update controls. Android 10 minimum unchanged. Real-device viewfinder, capture framing, and update testing remain necessary.
