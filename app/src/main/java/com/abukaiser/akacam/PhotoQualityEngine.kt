@@ -51,15 +51,16 @@ internal fun resetPhotoProcessing(control: CameraControl?) {
 }
 
 internal fun saveQualityPhoto(context: Context, name: String, enhance: Boolean,
-                              bytes: ByteArray? = null, rotation: Int = 0, existing: File? = null): Uri {
+                              bytes: ByteArray? = null, rotation: Int = 0, existing: File? = null,selfie:SelfieOptions=SelfieOptions()): Uri {
     val original = existing ?: File.createTempFile("aka-original-", ".jpg", context.cacheDir)
     var enhanced: File? = null
     try {
         if (bytes != null) {
             writeFullPhotoJpeg(original,bytes,rotation)
         }
-        if (enhance) enhanced = renderComputationalPhoto(context,listOf(NightFrame(original)),false)?.file
+        if (enhance) enhanced = renderComputationalPhoto(context,listOf(NightFrame(original)),false,selfie)?.file
         val source = enhanced ?: original
+        if(selfie.mirror) mirrorSelfieFile(source)
         val resolver = context.contentResolver
         val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, name)

@@ -201,3 +201,10 @@ The update checker, downloads, release history and sharing now use the public `a
 - Default Smart photo mode captures three full-resolution JPEGs when flash/torch and Motion priority are off in Full or 4:3 framing. Adds a darker highlight exposure when the first frame has both bright highlights and dark regions and EV compensation is supported. Natural remains original JPEG; Enhanced uses single-frame adaptive processing; cropped/flash/motion-priority Smart uses single-frame enhancement.
 - Coarse and fine translation alignment, block and pixel motion rejection, exposure normalization, adaptive luma/chroma denoising, conservative neutral tint correction, shadow tone and highlight roll-off. JPEG output retains reference dimensions and essential EXIF. No simulated sensor pixels or automatic ISO guarantee. Moving subjects may still produce artifacts; use Motion priority or Natural for fast action. A low-memory or failed processing path keeps the original JPEG.
 - Night Stack/Ultra/Tripod now use the same memory-bounded full-dimension pipeline. Existing native Night, Super Resolution, Pro, video and updater remain available. Android 10 minimum, package and permanent signing unchanged. One published JPEG per capture. Live-device quality and processing speed require physical testing.
+
+
+## v0.10.1 — Intelligent Selfie Engine
+
+- Front-camera Smart and Enhanced photo modes use local face detection, optional face-aware AE (auto exposure when EV is zero and no recent manual tap), face-local shadow recovery and restrained cool-cast correction. Smart may request a highlight bracket for uneven face lighting. No face recognition or uploads.
+- Front camera settings: face-aware processing on by default, mirror saved selfies off by default, optional edge-aware beauty at 0–100% (default 0%). Natural preserves original JPEG pixels; optional mirror uses EXIF without recompression. Unsupported detection/metering falls back to existing processing.
+- One gallery JPEG per shutter, full available native resolution in Full/4:3. Separate Pro, native sensor and creative modes are unchanged. Physical device testing required; no claim of OEM-equivalent quality.

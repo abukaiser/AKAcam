@@ -131,6 +131,11 @@ class MainActivity : ComponentActivity() {
     private var photoCapabilities by mutableStateOf(PhotoCapabilities(null,null,null))
     private var frame by mutableStateOf("Full")
     private var photoDetail by mutableStateOf("Smart")
+    private var selfieAware by mutableStateOf(true)
+    private var selfieMirror by mutableStateOf(false)
+    private var selfieBeauty by mutableIntStateOf(0)
+    private var selfiePreview: PreviewView? = null
+    private var lastManualFocus = 0L
     private var motionPhoto by mutableStateOf(false)
     private var fullVideoPreview by mutableStateOf(true)
     private var focusPoint by mutableStateOf<Offset?>(null)
@@ -165,6 +170,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         updates = AppUpdates(this)
         photoDetail = getPreferences(MODE_PRIVATE).getString("photoDetailV10","Smart")?.takeIf { it in listOf("Natural","Enhanced","Smart") } ?: "Smart"
+        selfieAware = getPreferences(MODE_PRIVATE).getBoolean("selfieAware",true)
+        selfieMirror = getPreferences(MODE_PRIVATE).getBoolean("selfieMirror",false)
+        selfieBeauty = getPreferences(MODE_PRIVATE).getInt("selfieBeauty",0).coerceIn(0,100)
         motionPhoto = getPreferences(MODE_PRIVATE).getBoolean("motionPriority", false)
         controller = LifecycleCameraController(this)
         controller.zoomState.observe(this) { state ->
@@ -518,6 +526,7 @@ class MainActivity : ComponentActivity() {
         captureBusy = true
         val uncropped = frame == "Full" || frame == "4:3"
         val enhance = photoDetail != "Natural"
+        val selfie = SelfieOptions(front && selfieAware && enhance,front && selfieMirror,selfieBeauty)
         val motion = motionPhoto
         val name = fileName() + ".jpg"
         message = "Capturing photo…"
@@ -528,8 +537,9 @@ class MainActivity : ComponentActivity() {
                 if (processing != null) {
                     repeat(25) { if (!processing.isDone) delay(40) }
                 }
+                if (selfie.enabled && exposure==0 && flash==ImageCapture.FLASH_MODE_OFF && !torch && !motion && android.os.SystemClock.elapsedRealtime()-lastManualFocus>5000) meterSelfieFace()
                 if (uncropped && photoDetail == "Smart" && !motion && flash == ImageCapture.FLASH_MODE_OFF && !torch) {
-                    takeComputationalPhoto(name)
+                    takeComputationalPhoto(name,selfie)
                     return@launch
                 }
                 if (uncropped) {
@@ -549,7 +559,7 @@ class MainActivity : ComponentActivity() {
                                         try {
                                             message = "Saving full-resolution photo…"
                                             val uri = withContext(Dispatchers.IO) {
-                                                saveQualityPhoto(this@MainActivity, name, enhance, data.first, data.second)
+                                                saveQualityPhoto(this@MainActivity, name, enhance, data.first, data.second,selfie=selfie)
                                             }
                                             saveShot(uri, false)
                                         } catch (e: CancellationException) { throw e }
@@ -570,7 +580,7 @@ class MainActivity : ComponentActivity() {
                                     lifecycleScope.launch {
                                         try {
                                             val uri = withContext(Dispatchers.IO) {
-                                                saveQualityPhoto(this@MainActivity, name, enhance, existing = file)
+                                                saveQualityPhoto(this@MainActivity, name, enhance, existing = file,selfie=selfie)
                                             }
                                             saveShot(uri, false)
                                         } catch (e: CancellationException) { throw e }
@@ -612,7 +622,29 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private suspend fun takeComputationalPhoto(name: String) {
+    private suspend fun meterSelfieFace() {
+        val preview=selfiePreview ?: return
+        if(!preview.isAttachedToWindow || preview.width<=0 || preview.height<=0)return
+        try {
+            val bitmap=preview.bitmap ?: return
+            val face=withContext(Dispatchers.Default) {
+                try { detectSelfieFaces(bitmap).maxByOrNull { it.rx*it.ry } } finally { bitmap.recycle() }
+            } ?: return
+            val control=controller.cameraControl ?: return
+            val info=controller.cameraInfo ?: return
+            val point=preview.meteringPointFactory.createPoint(face.x*preview.width,face.y*preview.height,.18f)
+            val action=androidx.camera.core.FocusMeteringAction.Builder(point,androidx.camera.core.FocusMeteringAction.FLAG_AE)
+                .setAutoCancelDuration(5,TimeUnit.SECONDS).build()
+            if(info.isFocusMeteringSupported(action)) {
+                control.startFocusAndMetering(action)
+                delay(500)
+            }
+        } catch(e:CancellationException){throw e}
+        catch(_:Exception){ /* standard AE remains available */ }
+        catch(_:OutOfMemoryError){ /* optional preview analysis */ }
+    }
+
+    private suspend fun takeComputationalPhoto(name: String,selfie:SelfieOptions) {
         val frames=mutableListOf<NightFrame>()
         val originalEv=exposure
         var bracketRequested=false
@@ -636,7 +668,7 @@ class MainActivity : ComponentActivity() {
                 catch(_: Exception) { break }
             }
             val bracketIndex=if(exposureStep>0f) (originalEv-(1f/exposureStep).roundToInt().coerceAtLeast(1)).coerceAtLeast(exposureMin) else originalEv
-            if(frames.size>=2 && bracketIndex<originalEv && withContext(Dispatchers.IO) { needsHighlightBracket(frames.first().file) }) {
+            if(frames.size>=2 && bracketIndex<originalEv && withContext(Dispatchers.IO) { needsHighlightBracket(frames.first().file) || (selfie.enabled && runCatching { selfieFaceNeedsBracket(frames.first().file) }.getOrDefault(false)) }) {
                 val control=controller.cameraControl
                 if(control!=null) {
                     bracketRequested=true
@@ -656,7 +688,7 @@ class MainActivity : ComponentActivity() {
             }
             message="Combining detail and reducing noise…"
             val result=withContext(Dispatchers.IO) {
-                saveComputationalPhoto(this@MainActivity,frames,name,false)
+                saveComputationalPhoto(this@MainActivity,frames,name,false,selfie)
             }
             saveShot(result.uri,false)
             message="Saved · ${result.width} × ${result.height} · ${result.used}/${frames.size} frames" +
@@ -876,6 +908,7 @@ class MainActivity : ComponentActivity() {
                     )) {
                         AndroidView(factory = { context ->
                             PreviewView(context).apply {
+                                selfiePreview=this
                                 implementationMode = PreviewView.ImplementationMode.COMPATIBLE
                                 scaleType = PreviewView.ScaleType.FILL_CENTER
                                 // PreviewView still receives native tap focus and pinch zoom.
@@ -889,6 +922,7 @@ class MainActivity : ComponentActivity() {
                                         (Offset(event.x,event.y)-start).getDistance()<24f) {
                                         focusPoint=Offset((event.x/view.width.coerceAtLeast(1)).coerceIn(0f,1f), (event.y/view.height.coerceAtLeast(1)).coerceIn(0f,1f))
                                         focusToken++
+                                        lastManualFocus=android.os.SystemClock.elapsedRealtime()
                                     }
                                     false
                                 }
@@ -1043,6 +1077,22 @@ class MainActivity : ComponentActivity() {
                             "Enhanced" -> "Adaptive single-frame noise reduction and natural tone."
                             else -> "Preserve original camera JPEG and fine texture."
                         },color=Color.LightGray,fontSize=11.sp)
+                        if(front) {
+                            Text("Intelligent selfie",color=Lime,fontSize=12.sp,fontWeight=FontWeight.SemiBold)
+                            Row(verticalAlignment=Alignment.CenterVertically) {
+                                Text("Face-aware exposure & tone",color=Color.White,fontSize=12.sp,modifier=Modifier.weight(1f))
+                                Switch(checked=selfieAware,onCheckedChange={selfieAware=it;getPreferences(MODE_PRIVATE).edit().putBoolean("selfieAware",it).apply()},enabled=canChange && !sensorPhoto && photoDetail!="Natural")
+                            }
+                            Row(verticalAlignment=Alignment.CenterVertically) {
+                                Text("Mirror saved selfies",color=Color.White,fontSize=12.sp,modifier=Modifier.weight(1f))
+                                Switch(checked=selfieMirror,onCheckedChange={selfieMirror=it;getPreferences(MODE_PRIVATE).edit().putBoolean("selfieMirror",it).apply()},enabled=canChange && !sensorPhoto)
+                            }
+                            Text("Beauty · $selfieBeauty% (texture-preserving)",color=Color.LightGray,fontSize=11.sp)
+                            Slider(value=selfieBeauty.toFloat(),onValueChange={selfieBeauty=it.roundToInt()},
+                                onValueChangeFinished={getPreferences(MODE_PRIVATE).edit().putInt("selfieBeauty",selfieBeauty).apply()},
+                                valueRange=0f..100f,enabled=canChange && selfieAware && photoDetail!="Natural" && !sensorPhoto)
+                            Text("Smart or Enhanced: local shadow correction on detected faces. Natural preserves the camera JPEG.",color=Color.LightGray,fontSize=11.sp)
+                        }
                         Row(verticalAlignment=Alignment.CenterVertically) {
                             Text("Motion priority (more light recommended)",color=Color.White,fontSize=12.sp,modifier=Modifier.weight(1f))
                             Switch(checked=motionPhoto,onCheckedChange={motionPhoto=it;getPreferences(MODE_PRIVATE).edit().putBoolean("motionPriority",it).apply()},enabled=canChange && !sensorPhoto)

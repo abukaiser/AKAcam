@@ -146,7 +146,7 @@ internal fun smartHdrPixel(base:Int, bracket:Int, gain:Float):Int {
 }
 
 // Edge-aware luma/chroma denoising. Higher ISO and dark flat regions get more smoothing.
-internal fun smartCleanPixel(center:Int,neighbors:IntArray,iso:Int,lift:Float):Int {
+internal fun smartCleanPixel(center:Int,neighbors:IntArray,iso:Int,lift:Float,beauty:Float=0f):Int {
     val y=smartLuma(center);val r=red(center);val g=green(center);val b=blue(center)
     val noise=(if(iso>=2000) 15 else if(iso>=1000) 12 else if(iso>=400) 8 else 5)+(if(y<80) 4 else 0)
     var sy=y*3;var sr=r*3;var sg=g*3;var sb=b*3;var weight=3
@@ -159,7 +159,7 @@ internal fun smartCleanPixel(center:Int,neighbors:IntArray,iso:Int,lift:Float):I
         sy+=py*w;sr+=red(p)*w;sg+=green(p)*w;sb+=blue(p)*w;weight+=w
     }
     val ay=sy/weight
-    val strength=if(edges>=3) .18f else if(iso>=1000) .67f else .37f
+    val strength=if(edges>=3) .18f else (if(iso>=1000) .67f else .37f)+(if(edges==0) beauty.coerceIn(0f,1f)*.22f else 0f)
     val chroma=if(edges>=3) .23f else .72f
     val cleanY=y+(ay-y)*strength
     val sharpen=if(iso<800 && edges in 2..5) ((y-ay)*.20f).coerceIn(-3f,3f) else 0f
@@ -189,7 +189,7 @@ private fun copyExif(original:File, output:File) {
 }
 
 @Suppress("DEPRECATION")
-internal fun renderComputationalPhoto(context:Context,frames:List<NightFrame>,night:Boolean):ComputedPhoto? {
+internal fun renderComputationalPhoto(context:Context,frames:List<NightFrame>,night:Boolean,selfie:SelfieOptions=SelfieOptions()):ComputedPhoto? {
     if(frames.isEmpty())return null
     val original=frames.first().file
     var output:Bitmap?=null
@@ -286,6 +286,7 @@ internal fun renderComputationalPhoto(context:Context,frames:List<NightFrame>,ni
         val used=1+candidates.indices.count { accepted[it]>(if(candidates[it].bracket) count/500 else count/10) }
         val ambient=median(refSample.luma)
         val lift=if(night) ((95-ambient)/95f).coerceIn(0f,.55f) else ((100-ambient)/100f).coerceIn(0f,.23f)
+        val masks=if(selfie.enabled) detectSelfieMasks(original) else emptyList()
         val effectiveIso=if(used>=3) (noise*.8f).toInt() else noise
         var top=IntArray(w);var mid=IntArray(w);var bottom=IntArray(w)
         val row=IntArray(w);val neighbors=IntArray(8)
@@ -296,10 +297,13 @@ internal fun renderComputationalPhoto(context:Context,frames:List<NightFrame>,ni
                 val l=(x-1).coerceAtLeast(0);val r=(x+1).coerceAtMost(w-1)
                 neighbors[0]=top[l];neighbors[1]=top[x];neighbors[2]=top[r];neighbors[3]=mid[l]
                 neighbors[4]=mid[r];neighbors[5]=bottom[l];neighbors[6]=bottom[x];neighbors[7]=bottom[r]
-                val clean=smartCleanPixel(mid[x],neighbors,effectiveIso,lift)
+                var weight=0f
+                for(mask in masks) weight=maxOf(weight,mask.weight(x.toFloat()/w,y.toFloat()/h))
+                val clean=smartCleanPixel(mid[x],neighbors,effectiveIso,lift,weight*selfie.beauty.coerceIn(0,100)/100f)
                 val t=refSample.tint
                 val tintWeight=(minOf(smartLuma(clean),255-smartLuma(clean))/40f).coerceIn(0f,1f)
-                row[x]=rgb(red(clean)+(t[0]*tintWeight).roundToInt(),green(clean)+(t[1]*tintWeight).roundToInt(),blue(clean)+(t[2]*tintWeight).roundToInt())
+                val tinted=rgb(red(clean)+(t[0]*tintWeight).roundToInt(),green(clean)+(t[1]*tintWeight).roundToInt(),blue(clean)+(t[2]*tintWeight).roundToInt())
+                row[x]=selfieTonePixel(tinted,weight)
             }
             image.setPixels(row,0,w,0,y,w,1)
             val old=top;top=mid;mid=bottom;bottom=old
@@ -318,12 +322,12 @@ internal fun renderComputationalPhoto(context:Context,frames:List<NightFrame>,ni
     }
 }
 
-internal fun saveComputationalPhoto(context:Context,frames:List<NightFrame>, name:String,night:Boolean):ComputedSave {
+internal fun saveComputationalPhoto(context:Context,frames:List<NightFrame>, name:String,night:Boolean,selfie:SelfieOptions=SelfieOptions()):ComputedSave {
     require(frames.isNotEmpty())
-    val rendered=renderComputationalPhoto(context,frames,night)
+    val rendered=renderComputationalPhoto(context,frames,night,selfie)
     val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
     val source=rendered?.file ?: frames.first().file
     BitmapFactory.decodeFile(source.absolutePath,bounds)
-    val uri=saveQualityPhoto(context,name,false,existing=source)
+    val uri=saveQualityPhoto(context,name,false,existing=source,selfie=selfie)
     return ComputedSave(uri,bounds.outWidth,bounds.outHeight,rendered?.used ?: 1,rendered?.hdr ?: false,rendered!=null)
 }
