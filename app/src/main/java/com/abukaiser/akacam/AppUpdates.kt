@@ -261,11 +261,11 @@ internal fun UpdateScreen(updates:AppUpdates,onClose:()->Unit) {
     val bg=Color(0xFF0C0C0C)
     val panel=Color(0xFF1A1A1A)
     val scroll=rememberScrollState()
-    LaunchedEffect(showHistory){scroll.scrollTo(0)}
-    Dialog(onDismissRequest=onClose,properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
+    LaunchedEffect(showHistory, available?.meta?.code, updates.checking){if(!updates.checking)scroll.scrollTo(0)}
+    Dialog(onDismissRequest=onClose,properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=true)) {
         Surface(modifier=Modifier.fillMaxSize(),color=bg,contentColor=Color.White) {
-            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-                // Fixed header and action footer; only the middle content scrolls.
+            Column(Modifier.fillMaxSize()) {
+                // The dialog fits system bars; all update actions scroll with their card.
                 Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
                     TextButton(onClick={if(showHistory)showHistory=false else onClose()}){Text("‹ Back",color=gold)}
                     Text(if(showHistory)"Version history" else "Updates",color=Color.White,fontSize=21.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
@@ -273,7 +273,7 @@ internal fun UpdateScreen(updates:AppUpdates,onClose:()->Unit) {
                 }
                 HorizontalDivider(color=Color(0xFF303030))
                 Column(
-                    Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(horizontal=16.dp,vertical=12.dp),
+                    Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(start=16.dp,end=16.dp,top=12.dp,bottom=64.dp),
                     verticalArrangement=Arrangement.spacedBy(12.dp)
                 ){
                     if(showHistory){
@@ -296,6 +296,7 @@ internal fun UpdateScreen(updates:AppUpdates,onClose:()->Unit) {
                                     Text("Update available",fontSize=13.sp,color=gold,fontWeight=FontWeight.Medium)
                                     Text("Version ${available.meta!!.version}",fontSize=22.sp,fontWeight=FontWeight.SemiBold,color=Color.White)
                                     Text("${String.format(Locale.US,"%.1f",available.size/1_000_000.0)} MB · Signed APK",fontSize=13.sp,color=Color.LightGray)
+                                    UpdateActions(updates, gold, onDownload={confirm=true})
                                     HorizontalDivider(color=Color(0xFF303030))
                                     Text("What's new",fontSize=15.sp,fontWeight=FontWeight.Medium,color=Color.White)
                                     Text(available.body.ifBlank{"See the official release details."}.take(8000),fontSize=13.sp,color=Color.LightGray,maxLines=if(notesExpanded)Int.MAX_VALUE else 3,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
@@ -328,37 +329,37 @@ internal fun UpdateScreen(updates:AppUpdates,onClose:()->Unit) {
                         TextButton(onClick=updates::openReleases){Text("Open official releases in browser",color=gold)}
                     }
                 }
-                if(!showHistory && (available!=null || updates.progress>=0 || updates.readyFile!=null)){
-                    HorizontalDivider(color=Color(0xFF303030))
-                    Surface(color=panel,contentColor=Color.White){
-                        Column(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=10.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                            Text(updates.status,color=Color.LightGray,fontSize=12.sp,maxLines=3,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                            if(updates.progress>=0){
-                                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                                    LinearProgressIndicator(progress={updates.progress/100f},modifier=Modifier.weight(1f).height(6.dp),color=gold)
-                                    Spacer(Modifier.width(12.dp))
-                                    Text("${updates.progress}%",fontSize=14.sp,fontWeight=FontWeight.SemiBold,color=gold)
-                                }
-                                OutlinedButton(onClick=updates::cancel,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),colors=ButtonDefaults.outlinedButtonColors(contentColor=gold)){Text("Cancel download")}
-                            }else{
-                                val installReady=updates.readyFile!=null
-                                Button(
-                                    onClick={if(installReady)updates.install() else confirm=true},
-                                    enabled=!updates.checking && available!=null,
-                                    modifier=Modifier.fillMaxWidth().heightIn(min=52.dp),
-                                    shape=RoundedCornerShape(14.dp),
-                                    colors=ButtonDefaults.buttonColors(containerColor=gold,contentColor=Color(0xFF211B12),disabledContainerColor=Color(0xFF38332A),disabledContentColor=Color(0xFFB0B0B0))
-                                ){Text(if(installReady)"Install update" else "Download update",fontSize=16.sp,fontWeight=FontWeight.SemiBold)}
-                            }
-                        }
-                    }
-                }
+
             }
         }
         if(confirm) AlertDialog(onDismissRequest={confirm=false},containerColor=Color(0xFF1A1A1A),titleContentColor=Color.White,textContentColor=Color.LightGray,title={Text("Download signed update?",color=Color.White)},
             text={Text("Download the APK from the official AKAcam-realease repository. Confirm installation separately in Android.",color=Color.LightGray)},
             confirmButton={TextButton(onClick={confirm=false;updates.download()}){Text("Download",color=gold)}},
             dismissButton={TextButton(onClick={confirm=false}){Text("Cancel",color=gold)}})
+    }
+}
+
+@Composable
+private fun UpdateActions(updates:AppUpdates, gold:Color, onDownload:()->Unit) {
+    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        Text(updates.status,color=Color.LightGray,fontSize=12.sp,lineHeight=18.sp)
+        if(updates.progress>=0){
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                LinearProgressIndicator(progress={updates.progress/100f},modifier=Modifier.weight(1f).height(6.dp),color=gold)
+                Spacer(Modifier.width(12.dp))
+                Text("${updates.progress}%",fontSize=14.sp,fontWeight=FontWeight.SemiBold,color=gold)
+            }
+            OutlinedButton(onClick=updates::cancel,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),colors=ButtonDefaults.outlinedButtonColors(contentColor=gold)){Text("Cancel download")}
+        }else{
+            val installReady=updates.readyFile!=null
+            Button(
+                onClick={if(installReady)updates.install() else onDownload()},
+                enabled=!updates.checking && updates.available!=null,
+                modifier=Modifier.fillMaxWidth().heightIn(min=52.dp),
+                shape=RoundedCornerShape(14.dp),
+                colors=ButtonDefaults.buttonColors(containerColor=gold,contentColor=Color(0xFF211B12),disabledContainerColor=Color(0xFF38332A),disabledContentColor=Color(0xFFB0B0B0))
+            ){Text(if(installReady)"Install update" else "Download update",fontSize=16.sp,fontWeight=FontWeight.SemiBold)}
+        }
     }
 }
 

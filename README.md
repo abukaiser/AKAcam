@@ -176,3 +176,8 @@ The update checker, downloads, release history and sharing now use the public `a
 
 - Signed test update for v0.9.5 on the TECNO Camon 30: check, download, verify and install from within AKAcam.
 - Android version code 21. No changes to the updater, camera features, permissions, minimum Android version or permanent signing key.
+
+## v0.9.7 — update buttons inside the release card
+
+- Move Download, Install, Cancel and progress into the top of the scrollable update card, before release notes. Remove the bottom footer entirely; fit the dialog to system bars and add 64 dp scroll-end spacing. Return to the top after update checks.
+- Preserve permanent signing, verification, permissions and Android 10 minimum. A physical-device installation and a subsequent update are needed to validate the new layout.
