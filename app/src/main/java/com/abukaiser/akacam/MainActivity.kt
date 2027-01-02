@@ -526,7 +526,7 @@ class MainActivity : ComponentActivity() {
         captureBusy = true
         val uncropped = frame == "Full" || frame == "4:3"
         val enhance = photoDetail != "Natural"
-        val selfie = SelfieOptions(front && selfieAware && enhance,front && selfieMirror,selfieBeauty)
+        val selfie = SelfieOptions(front && selfieAware && enhance,front && selfieMirror,selfieBeauty,front)
         val motion = motionPhoto
         val name = fileName() + ".jpg"
         message = "Capturing photo…"
@@ -1073,8 +1073,8 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         Text(when(photoDetail) {
-                            "Smart" -> "3-frame noise reduction + automatic highlight bracket when needed. Hold steady; flash, crop or motion priority use single-frame enhancement."
-                            "Enhanced" -> "Adaptive single-frame noise reduction and natural tone."
+                            "Smart" -> "Adaptive scene color and detail, 3-frame noise reduction + highlight bracket when needed. Hold steady; flash, crop or motion priority use single-frame enhancement."
+                            "Enhanced" -> "Single-frame adaptive daylight, indoor or low-light color and detail."
                             else -> "Preserve original camera JPEG and fine texture."
                         },color=Color.LightGray,fontSize=11.sp)
                         if(front) {

@@ -15,7 +15,7 @@ import kotlin.math.roundToInt
 internal data class ComputedPhoto(val file: File, val width: Int, val height: Int, val used: Int, val hdr: Boolean)
 internal data class ComputedSave(val uri: Uri, val width: Int, val height: Int, val used: Int, val hdr: Boolean, val processed: Boolean)
 internal data class SmartShift(val dx: Int, val dy: Int, val error: Float)
-private data class Sample(val w:Int,val h:Int,val luma:IntArray,val tint:IntArray)
+private data class Sample(val w:Int,val h:Int,val luma:IntArray,val profile:SceneProfile?)
 private data class Candidate(val decoder: BitmapRegionDecoder,val dx:Int,val dy:Int,val gain:Float,val bracket:Boolean)
 private data class Stripe(val candidate:Candidate,val top:Int,val pixels:IntArray,val rows:Int,val stable:BooleanArray)
 
@@ -25,22 +25,16 @@ private fun green(p:Int)=(p ushr 8) and 255
 private fun blue(p:Int)=p and 255
 private fun rgb(r:Int,g:Int,b:Int)=(0xff shl 24) or (r.coerceIn(0,255) shl 16) or (g.coerceIn(0,255) shl 8) or b.coerceIn(0,255)
 
-private fun sample(file:File):Sample? {
+private fun sample(file:File,sceneIso:Int?=null,night:Boolean=false):Sample? {
     val b=BitmapFactory.decodeFile(file.absolutePath,BitmapFactory.Options().apply {
         inSampleSize=8;inPreferredConfig=Bitmap.Config.ARGB_8888
     }) ?: return null
     try {
         val p=IntArray(b.width*b.height)
         b.getPixels(p,0,b.width,0,0,b.width,b.height)
-        var sr=0L;var sg=0L;var sb=0L;var n=0
-        for(i in p.indices){
-            val v=p[i];val r=red(v);val g=green(v);val b=blue(v);val y=smartLuma(v)
-            if(y in 105..231 && maxOf(r,g,b)-minOf(r,g,b)<=18){sr+=r-y;sg+=g-y;sb+=b-y;n++}
-            p[i]=y
-        }
-        // Only a large bright near-neutral population justifies a tiny tint correction.
-        val tint=if(n>p.size/20) intArrayOf((-sr/n/2).toInt().coerceIn(-4,4),(-sg/n/2).toInt().coerceIn(-4,4),(-sb/n/2).toInt().coerceIn(-4,4)) else IntArray(3)
-        return Sample(b.width,b.height,p,tint)
+        val profile=sceneIso?.let{analyzeScene(p,b.width,b.height,it,night)}
+        for(i in p.indices) p[i]=smartLuma(p[i])
+        return Sample(b.width,b.height,p,profile)
     } finally { b.recycle() }
 }
 
@@ -146,25 +140,40 @@ internal fun smartHdrPixel(base:Int, bracket:Int, gain:Float):Int {
 }
 
 // Edge-aware luma/chroma denoising. Higher ISO and dark flat regions get more smoothing.
-internal fun smartCleanPixel(center:Int,neighbors:IntArray,iso:Int,lift:Float,beauty:Float=0f):Int {
+internal fun smartCleanPixel(center:Int,neighbors:IntArray,iso:Int,lift:Float,beauty:Float=0f,faceDetail:Float=0f,scene:SceneLight=SceneLight.LOW_LIGHT):Int {
     val y=smartLuma(center);val r=red(center);val g=green(center);val b=blue(center)
     val noise=(if(iso>=2000) 15 else if(iso>=1000) 12 else if(iso>=400) 8 else 5)+(if(y<80) 4 else 0)
     var sy=y*3;var sr=r*3;var sg=g*3;var sb=b*3;var weight=3
     var edges=0
+    var minY=y;var maxY=y
     for(p in neighbors){
         val py=smartLuma(p);val d=abs(py-y)
+        minY=minOf(minY,py);maxY=maxOf(maxY,py)
         if(d>noise*2){edges++;continue}
         if(maxOf(abs(red(p)-r),abs(green(p)-g),abs(blue(p)-b))>noise*3+8) continue
         val w=if(d<=noise) 2 else 1
         sy+=py*w;sr+=red(p)*w;sg+=green(p)*w;sb+=blue(p)*w;weight+=w
     }
     val ay=sy/weight
-    val strength=if(edges>=3) .18f else (if(iso>=1000) .67f else .37f)+(if(edges==0) beauty.coerceIn(0f,1f)*.22f else 0f)
-    val chroma=if(edges>=3) .23f else .72f
+    // Opposing neighbors distinguish real directional texture from isolated grain.
+    val gradient=if(neighbors.size>=8) maxOf(abs(smartLuma(neighbors[3])-smartLuma(neighbors[4])),
+        abs(smartLuma(neighbors[1])-smartLuma(neighbors[6])),
+        abs(smartLuma(neighbors[0])-smartLuma(neighbors[7])),
+        abs(smartLuma(neighbors[2])-smartLuma(neighbors[5]))) else 0
+    val structured=gradient>noise*2 || edges>=3
+    val detail=faceDetail.coerceIn(0f,1f)
+    val sceneDenoise=when(scene){SceneLight.DAYLIGHT->.78f;SceneLight.INDOOR->.92f;SceneLight.LOW_LIGHT->1f}
+    val base=if(iso>=1000) .67f else .37f
+    val strength=if(structured) .16f*(1f-.35f*detail) else
+        (base*sceneDenoise+(if(edges==0) beauty.coerceIn(0f,1f)*.22f else 0f)).coerceAtMost(.85f)
+    val chroma=if(structured) .22f else if(iso>=1000) .72f else .43f
     val cleanY=y+(ay-y)*strength
-    val sharpen=if(iso<800 && edges in 2..5) ((y-ay)*.20f).coerceIn(-3f,3f) else 0f
+    // Contrast-limited microdetail, never sharpen isolated grain or clipped highlights.
+    val amount=when(scene){SceneLight.DAYLIGHT->.24f;SceneLight.INDOOR->.17f;SceneLight.LOW_LIGHT->.07f}
+    val sharpen=if(structured && gradient>noise*2 && iso<2000 && y in 25..230 && edges<7)
+        ((y-ay)*amount*(1f+.2f*detail)).coerceIn(-3f,3f) else 0f
     val shadow=lift*(1f-y/255f)*(1f-y/255f)*y
-    val outY=cleanY+shadow+sharpen
+    val outY=(cleanY+sharpen).coerceIn(minY.toFloat(),maxY.toFloat())+shadow
     fun channel(v:Int,mean:Int):Int = (outY+(v-y)*(1-chroma)+(mean-ay)*chroma).roundToInt()
     return rgb(channel(r,sr/weight),channel(g,sg/weight),channel(b,sb/weight))
 }
@@ -210,11 +219,11 @@ internal fun renderComputationalPhoto(context:Context,frames:List<NightFrame>,ni
             inMutable=true;inPreferredConfig=Bitmap.Config.ARGB_8888
         }) ?: return null
         output=image
-        val refSample=sample(original) ?: return null
+        val noise=iso(original)
+        val refSample=sample(original,noise,night) ?: return null
         val ref=BitmapRegionDecoder.newInstance(original.absolutePath,false) ?: return null
         reference=ref
         val orientation=exifOrientation(original)
-        val noise=iso(original)
         val threshold=if(noise>=1600) 32 else if(noise>=800) 25 else 18
         for(frame in frames.drop(1).take(5)){
             if(exifOrientation(frame.file)!=orientation)continue
@@ -259,14 +268,16 @@ internal fun renderComputationalPhoto(context:Context,frames:List<NightFrame>,ni
             }
             for(yy in 0 until rows)for(x in 0 until w){
                 val i=yy*w+x;val center=pixels[i]
-                var r=red(center)*2;var g=green(center)*2;var b=blue(center)*2;var n=2
+                val detailWeight=referenceWeight(center,pixels[if(x+1<w)i+1 else i],
+                    pixels[if(yy+1<rows)i+w else i],noise)
+                var r=red(center)*detailWeight;var g=green(center)*detailWeight;var b=blue(center)*detailWeight;var n=detailWeight
                 for(j in stripes.indices){
                     val stripe=stripes[j];val c=stripe.candidate
                     if(c.bracket||!stripe.stable[(yy/8)*((w+7)/8)+x/8])continue
                     val xx=x+c.dx;val sy=y+yy+c.dy-stripe.top
                     if(xx !in 0 until w || sy !in 0 until stripe.rows)continue
                     val p=normalize(stripe.pixels[sy*w+xx],c.gain)
-                    if(smartAccept(center,p,threshold)){
+                    if(smartAccept(center,p,if(detailWeight>2) threshold*3/4 else threshold)){
                         r+=red(p)*2;g+=green(p)*2;b+=blue(p)*2;n+=2;accepted[j]++
                     }
                 }
@@ -284,9 +295,9 @@ internal fun renderComputationalPhoto(context:Context,frames:List<NightFrame>,ni
             image.setPixels(pixels,0,w,0,y,w,rows)
         }
         val used=1+candidates.indices.count { accepted[it]>(if(candidates[it].bracket) count/500 else count/10) }
-        val ambient=median(refSample.luma)
-        val lift=if(night) ((95-ambient)/95f).coerceIn(0f,.55f) else ((100-ambient)/100f).coerceIn(0f,.23f)
-        val masks=if(selfie.enabled) detectSelfieMasks(original) else emptyList()
+        val profile=refSample.profile ?: return null
+        // Rear portraits also receive detail protection; front opt-out remains respected.
+        val masks=if(selfie.enabled || !selfie.frontCamera) detectSelfieMasks(original) else emptyList()
         val effectiveIso=if(used>=3) (noise*.8f).toInt() else noise
         var top=IntArray(w);var mid=IntArray(w);var bottom=IntArray(w)
         val row=IntArray(w);val neighbors=IntArray(8)
@@ -299,11 +310,10 @@ internal fun renderComputationalPhoto(context:Context,frames:List<NightFrame>,ni
                 neighbors[4]=mid[r];neighbors[5]=bottom[l];neighbors[6]=bottom[x];neighbors[7]=bottom[r]
                 var weight=0f
                 for(mask in masks) weight=maxOf(weight,mask.weight(x.toFloat()/w,y.toFloat()/h))
-                val clean=smartCleanPixel(mid[x],neighbors,effectiveIso,lift,weight*selfie.beauty.coerceIn(0,100)/100f)
-                val t=refSample.tint
-                val tintWeight=(minOf(smartLuma(clean),255-smartLuma(clean))/40f).coerceIn(0f,1f)
-                val tinted=rgb(red(clean)+(t[0]*tintWeight).roundToInt(),green(clean)+(t[1]*tintWeight).roundToInt(),blue(clean)+(t[2]*tintWeight).roundToInt())
-                row[x]=selfieTonePixel(tinted,weight)
+                val beauty=if(selfie.enabled) weight*selfie.beauty.coerceIn(0,100)/100f else 0f
+                val clean=smartCleanPixel(mid[x],neighbors,effectiveIso,0f,beauty,weight,profile.light)
+                val color=adaptiveColorPixel(clean,profile,weight)
+                row[x]=if(selfie.enabled) selfieTonePixel(color,weight) else color
             }
             image.setPixels(row,0,w,0,y,w,1)
             val old=top;top=mid;mid=bottom;bottom=old

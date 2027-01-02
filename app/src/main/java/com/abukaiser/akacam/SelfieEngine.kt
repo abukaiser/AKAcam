@@ -8,7 +8,7 @@ import android.media.FaceDetector
 import java.io.File
 import kotlin.math.roundToInt
 
-internal data class SelfieOptions(val enabled:Boolean=false,val mirror:Boolean=false,val beauty:Int=0)
+internal data class SelfieOptions(val enabled:Boolean=false,val mirror:Boolean=false,val beauty:Int=0,val frontCamera:Boolean=false)
 internal data class FaceMask(val x:Float,val y:Float,val rx:Float,val ry:Float) {
     fun weight(px:Float,py:Float):Float {
         val dx=(px-x)/rx;val dy=(py-y)/ry
@@ -109,7 +109,7 @@ internal fun selfieTonePixel(p:Int,weight:Float):Int {
     if(y<=8 || y>=247)return p
     val r=(p ushr 16) and 255;val g=(p ushr 8) and 255;val b=p and 255
     val shadow=.48f*y*(1f-y/255f)*(1f-y/255f)*weight
-    val warm=(if(b>r) 4f else 1.5f)*weight*(minOf(y,255-y)/64f).coerceIn(0f,1f)
+    val warm=(if(b>r) 4f else if(r-b<18) 2f else .5f)*weight*(minOf(y,255-y)/64f).coerceIn(0f,1f)
     val lift=shadow.coerceAtMost((255-maxOf(r,g,b)).toFloat()*.7f)
     fun c(v:Float)=v.roundToInt().coerceIn(0,255)
     return (p and 0xff000000.toInt()) or (c(r+lift+warm) shl 16) or (c(g+lift) shl 8) or c(b+lift-warm)
