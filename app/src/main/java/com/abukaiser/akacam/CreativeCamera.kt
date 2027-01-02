@@ -50,6 +50,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -60,6 +62,7 @@ private val Dark = Color(0xFF080808)
 private val Panel = Color(0xFF181818)
 
 private enum class CreativeMode(val label: String, val extension: Int?) {
+    NIGHT_FAST("Night Fast", null),
     SUPER_RES("Super Res", null),
     FILTERS("Filters", null),
     PORTRAIT("Portrait", ExtensionMode.BOKEH),
@@ -70,7 +73,7 @@ private enum class CreativeMode(val label: String, val extension: Int?) {
     BEAUTY("Beauty", ExtensionMode.FACE_RETOUCH),
     HDR("HDR", ExtensionMode.HDR);
     val stack: Boolean get() = this==NIGHT_ASSIST || this==NIGHT_ULTRA || this==NIGHT_TRIPOD
-    val night: Boolean get() = stack || this==NIGHT
+    val night: Boolean get() = stack || this==NIGHT || this==NIGHT_FAST
 }
 
 private fun photoValues(name: String, pending: Boolean = false) = ContentValues().apply {
@@ -123,8 +126,8 @@ internal fun CreativeCameraScreen(activity: ComponentActivity, initialFront: Boo
         scaleType = PreviewView.ScaleType.FILL_CENTER
     } }
     var front by remember { mutableStateOf(initialFront) }
-    var mode by remember { mutableStateOf(if(initialSuper) CreativeMode.SUPER_RES else if (initialNight) CreativeMode.NIGHT else CreativeMode.FILTERS) }
-    var supported by remember { mutableStateOf(setOf(CreativeMode.SUPER_RES,CreativeMode.FILTERS,CreativeMode.NIGHT_ASSIST,CreativeMode.NIGHT_ULTRA,CreativeMode.NIGHT_TRIPOD)) }
+    var mode by remember { mutableStateOf(if(initialSuper) CreativeMode.SUPER_RES else if (initialNight) CreativeMode.NIGHT_FAST else CreativeMode.FILTERS) }
+    var supported by remember { mutableStateOf(setOf(CreativeMode.NIGHT_FAST,CreativeMode.SUPER_RES,CreativeMode.FILTERS,CreativeMode.NIGHT_ASSIST,CreativeMode.NIGHT_ULTRA,CreativeMode.NIGHT_TRIPOD)) }
     var srMp by remember { mutableIntStateOf(25) }
     var boost by remember { mutableStateOf(false) }
     var preferHighResolution by remember { mutableStateOf(true) }
@@ -133,6 +136,8 @@ internal fun CreativeCameraScreen(activity: ComponentActivity, initialFront: Boo
     var camera by remember { mutableStateOf<Camera?>(null) }
     var capture by remember { mutableStateOf<ImageCapture?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var nightSaving by remember { mutableIntStateOf(0) }
+    val nightSaveMutex = remember { Mutex() }
     var binding by remember { mutableStateOf(true) }
     var grid by remember { mutableStateOf(false) }
     var zoom by remember { mutableFloatStateOf(1f) }
@@ -140,10 +145,11 @@ internal fun CreativeCameraScreen(activity: ComponentActivity, initialFront: Boo
     var maxZoom by remember { mutableFloatStateOf(1f) }
     var retry by remember { mutableIntStateOf(0) }
     var status by remember { mutableStateOf("Checking camera modes…") }
-    val controlsEnabled = !busy && !binding && camera != null
+    val controlsEnabled = !busy && !binding && camera != null && nightSaving<2
+    val modeControlsEnabled = !busy && !binding && nightSaving==0
     val chosenFilter = if (mode == CreativeMode.FILTERS) filter else PhotoFilter.ORIGINAL
 
-    BackHandler { if (!busy) onBack() }
+    BackHandler { if (!busy && nightSaving==0) onBack() }
 
     DisposableEffect(front, mode, retry, preferHighResolution) {
         var active = true
@@ -176,16 +182,16 @@ internal fun CreativeCameraScreen(activity: ComponentActivity, initialFront: Boo
                         }.toSet()
                         val extension = mode.extension
                         if (mode !in supported) {
-                            mode = if (mode == CreativeMode.NIGHT) CreativeMode.NIGHT_ASSIST else CreativeMode.FILTERS
+                            mode = if (mode == CreativeMode.NIGHT) CreativeMode.NIGHT_FAST else CreativeMode.FILTERS
                             status = "Native mode unavailable; using compatible camera."
                             return
                         }
                         val chosen = if (extension == null) selector else
                             requireNotNull(manager).getExtensionEnabledCameraSelector(selector, extension)
                         val preview = Preview.Builder().build().also { it.setSurfaceProvider(view.surfaceProvider) }
-                        val builder = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                        val builder = ImageCapture.Builder().setCaptureMode(if(mode==CreativeMode.NIGHT_FAST) ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY else ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
                             .setJpegQuality(100).setTargetRotation(view.display?.rotation ?: Surface.ROTATION_0)
-                        if (extension == null && preferHighResolution) builder.setResolutionSelector(photoResolution(!mode.stack && mode!=CreativeMode.SUPER_RES))
+                        if (extension == null && preferHighResolution) builder.setResolutionSelector(photoResolution(!mode.stack && mode!=CreativeMode.SUPER_RES && mode!=CreativeMode.NIGHT_FAST))
                         val image = builder.build()
                         ownPreview = preview
                         ownCapture = image
@@ -213,7 +219,7 @@ internal fun CreativeCameraScreen(activity: ComponentActivity, initialFront: Boo
                         }
                     } catch (e: Exception) {
                         status = "Could not open mode: " + (e.localizedMessage ?: "unknown error")
-                        if (mode == CreativeMode.NIGHT) mode = CreativeMode.NIGHT_ASSIST
+                        if (mode == CreativeMode.NIGHT) mode = CreativeMode.NIGHT_FAST
                         else if (mode.extension == null && preferHighResolution) preferHighResolution = false
                         else if (mode != CreativeMode.FILTERS && !mode.stack && mode!=CreativeMode.SUPER_RES) mode = CreativeMode.FILTERS
                     } finally { if (active) binding = false }
@@ -273,6 +279,37 @@ internal fun CreativeCameraScreen(activity: ComponentActivity, initialFront: Boo
             }
             return
         }
+        if(selectedMode==CreativeMode.NIGHT_FAST) {
+            scope.launch {
+                var frame:NightFrame?=null
+                var queued=false
+                try {
+                    image.flashMode=ImageCapture.FLASH_MODE_OFF
+                    status="Night Fast · capturing one photo…"
+                    val captured=nightFrame(activity,image,false,8000L)
+                    frame=captured
+                    nightSaving++
+                    queued=true
+                    busy=false
+                    status="Captured · saving in background"
+                    val result=nightSaveMutex.withLock {
+                        withContext(Dispatchers.IO) { processFastNight(activity,captured.file,name) }
+                    }
+                    onSaved(result.first)
+                    if(!busy) status=if(result.second) "Night Fast saved" else "Original saved · processing limit"
+                } catch(e:TimeoutCancellationException) {
+                    status="Night capture timed out · reopening camera"
+                    retry++
+                } catch(e:CancellationException){throw e}
+                catch(e:OutOfMemoryError) { if(!busy || !queued)status="Memory limit · try again" }
+                catch(e:Exception) { if(!busy || !queued)status="Night Fast failed: "+(e.localizedMessage ?: "unknown error") }
+                finally {
+                    frame?.file?.delete()
+                    if(queued) nightSaving-- else busy=false
+                }
+            }
+            return
+        }
         if(selectedMode.stack) {
             val bound=camera
             if(bound==null) {busy=false;return}
@@ -287,7 +324,7 @@ internal fun CreativeCameraScreen(activity: ComponentActivity, initialFront: Boo
                         boost=false
                     }
                     val count=when(selectedMode){CreativeMode.NIGHT_TRIPOD->6;CreativeMode.NIGHT_ULTRA->5;else->3}
-                    frames=shootNightBurst(activity,image,bound,count,selectedMode==CreativeMode.NIGHT_TRIPOD,{status=it})
+                    frames=shootNightBurst(activity,image,bound,count,selectedMode==CreativeMode.NIGHT_TRIPOD,{status=it},adaptiveBracket=selectedMode==CreativeMode.NIGHT_ASSIST)
                     status="Aligning and reducing noise…"
                     // Publish only one JPEG. Keep the unprocessed frame in temporary
                     // storage until fusion succeeds; publish it only as a fallback.
@@ -353,25 +390,25 @@ internal fun CreativeCameraScreen(activity: ComponentActivity, initialFront: Boo
     Column(Modifier.fillMaxSize().background(Dark).systemBarsPadding().padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(enabled = !busy, onClick = onBack) { Text("‹ Camera") }
+            TextButton(enabled = !busy && nightSaving==0, onClick = onBack) { Text("‹ Camera") }
             Text(if(mode==CreativeMode.SUPER_RES) "SUPER RES" else if(mode.night) "NIGHT" else "CREATIVE", color = Green, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
-            TextButton(enabled = !busy && !binding, onClick = { retry++ }) { Text("Reopen") }
+            TextButton(enabled = modeControlsEnabled, onClick = { retry++ }) { Text("Reopen") }
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            CreativeMode.entries.forEach { option ->
+            (if(mode.night) CreativeMode.entries.sortedBy { if(it.night) 0 else 1 } else CreativeMode.entries).forEach { option ->
                 val available = option in supported
-                FilterChip(selected = mode == option, enabled = !busy && !binding && available,
+                FilterChip(selected = mode == option, enabled = modeControlsEnabled && available,
                     onClick = { mode = option }, label = { Text(option.label + if (available) "" else " · N/A") })
             }
-            FilterChip(selected=false,enabled=!busy && !binding,onClick={onNightPro(front)},label={Text("Night Pro")})
+            FilterChip(selected=false,enabled=modeControlsEnabled,onClick={onNightPro(front)},label={Text("Night Pro")})
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(enabled = !busy && !binding, onClick = { if (!mode.night && mode!=CreativeMode.SUPER_RES) mode = CreativeMode.FILTERS
+            TextButton(enabled = modeControlsEnabled, onClick = { if (!mode.night && mode!=CreativeMode.SUPER_RES) mode = CreativeMode.FILTERS
                 preferHighResolution = true; front = !front }) {
                 Text(if (front) "Front" else "Rear")
             }
             TextButton(onClick = { grid = !grid }) { Text(if (grid) "Grid on" else "Grid") }
-            Text(if (mode.extension != null) "Device extension" else if (mode.stack || mode==CreativeMode.SUPER_RES) "Multi-frame" else "Color filters", color = Color.Gray,
+            Text(if (mode.extension != null) "Device extension" else if (mode.stack || mode==CreativeMode.SUPER_RES) "Multi-frame" else if(mode==CreativeMode.NIGHT_FAST) "Fast capture" else "Color filters", color = Color.Gray,
                 modifier = Modifier.align(Alignment.CenterVertically))
         }
         Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.Black)
@@ -384,8 +421,8 @@ internal fun CreativeCameraScreen(activity: ComponentActivity, initialFront: Boo
             }) {
             AndroidView(factory = { view }, update = { preview ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    val previewFilter = if (mode.stack && !boost) PhotoFilter.LIFT else chosenFilter
-                    val previewIntensity = if (mode.stack) .25f else intensity
+                    val previewFilter = if ((mode.stack || mode==CreativeMode.NIGHT_FAST) && !boost) PhotoFilter.LIFT else chosenFilter
+                    val previewIntensity = if (mode.stack || mode==CreativeMode.NIGHT_FAST) .25f else intensity
                     preview.setRenderEffect(if (previewFilter == PhotoFilter.ORIGINAL || previewIntensity == 0f) null else
                         RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(previewFilter.atIntensity(previewIntensity))))
                 }
@@ -425,6 +462,7 @@ internal fun CreativeCameraScreen(activity: ComponentActivity, initialFront: Boo
                 Text("Computational resolution · 4-frame burst · 1× · hold steady. 100 MP takes longer; native detail is not guaranteed.",color=Color.LightGray,style=MaterialTheme.typography.bodySmall)
             } else Text(when(mode) {
                 CreativeMode.PORTRAIT -> "Device-controlled background blur"
+                CreativeMode.NIGHT_FAST -> "One photo · fast low-light enhancement · background saving"
                 CreativeMode.NIGHT -> "Native Night processing · hold the phone steady"
                 CreativeMode.NIGHT_ASSIST -> "3-frame handheld stack · one final photo"
                 CreativeMode.NIGHT_ULTRA -> "5-frame low-light stack + highlight bracket · hold steady"
@@ -447,9 +485,9 @@ internal fun CreativeCameraScreen(activity: ComponentActivity, initialFront: Boo
                 .clickable(enabled=controlsEnabled,onClick={ shoot() }), contentAlignment = Alignment.Center) {
                 if (busy) CircularProgressIndicator(modifier=Modifier.size(28.dp))
             }
-            TextButton(enabled = !busy, onClick = { mode=CreativeMode.FILTERS; filter=PhotoFilter.ORIGINAL; intensity=1f }) { Text("Reset") }
+            TextButton(enabled = modeControlsEnabled, onClick = { mode=CreativeMode.FILTERS; filter=PhotoFilter.ORIGINAL; intensity=1f }) { Text("Reset") }
         }
-        Text(status,color=Color.LightGray,style=MaterialTheme.typography.bodySmall)
+        Text(if(!busy && nightSaving>0) "Saving $nightSaving photo(s) · "+(if(nightSaving<2) "camera ready" else "please wait") else status,color=Color.LightGray,style=MaterialTheme.typography.bodySmall)
     }
 }
 

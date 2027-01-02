@@ -20,8 +20,8 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.roundToInt
 
-private suspend fun nightFrame(activity: ComponentActivity,image: ImageCapture, bracket: Boolean): NightFrame =
-    withTimeout(9000) {
+internal suspend fun nightFrame(activity: ComponentActivity,image: ImageCapture, bracket: Boolean, timeoutMs:Long=9000L): NightFrame =
+    withTimeout(timeoutMs) {
         suspendCancellableCoroutine { continuation ->
             val file=File.createTempFile("aka_night_",".jpg",activity.cacheDir)
             continuation.invokeOnCancellation { file.delete() }
@@ -71,15 +71,17 @@ private suspend fun tripodExposure(camera: Camera, metered: File): Boolean {
 
 @OptIn(ExperimentalCamera2Interop::class)
 internal suspend fun shootNightBurst(activity: ComponentActivity,image: ImageCapture,camera: Camera,
-    count:Int,tripod:Boolean, status:(String)->Unit, bracketHighlights:Boolean=true, captureLabel:String="Night"): List<NightFrame> {
+    count:Int,tripod:Boolean, status:(String)->Unit, bracketHighlights:Boolean=true, captureLabel:String="Night", adaptiveBracket:Boolean=false): List<NightFrame> {
     val frames=mutableListOf<NightFrame>()
     val exposure=camera.cameraInfo.exposureState
     val originalIndex=exposure.exposureCompensationIndex
     val step=exposure.exposureCompensationStep.toFloat()
     var manual=false
+    var evRequested=false
     suspend fun ev(index:Int):Boolean {
         if(!exposure.isExposureCompensationSupported || step<=0f) return false
         return try {
+            evRequested=true
             val f=camera.cameraControl.setExposureCompensationIndex(index.coerceIn(exposure.exposureCompensationRange.lower,exposure.exposureCompensationRange.upper))
             withContext(Dispatchers.IO){f.get(3,TimeUnit.SECONDS)};delay(150);true
         }
@@ -93,9 +95,10 @@ internal suspend fun shootNightBurst(activity: ComponentActivity,image: ImageCap
     }
     image.flashMode=ImageCapture.FLASH_MODE_OFF
     try {
-        if(exposure.isExposureCompensationSupported) ev(0)
+        if(exposure.isExposureCompensationSupported && originalIndex!=0) ev(0)
         status(captureLabel+" capture 1/"+count+" · hold steady")
         val first=nightFrame(activity,image,false);frames+=first
+        val useBracket=bracketHighlights && (!adaptiveBracket || withContext(Dispatchers.IO){needsHighlightBracket(first.file)})
         if(tripod) {
             manual=try {tripodExposure(camera,first.file)}
                 catch(e:CancellationException){throw e}catch(_:Exception){clearManual();false}
@@ -104,7 +107,7 @@ internal suspend fun shootNightBurst(activity: ComponentActivity,image: ImageCap
         for(i in 1 until count) {
             // The final shorter bracket protects lamps and foreground, where EV is supported.
             var bracket=false
-            if(bracketHighlights && i==count-1 && exposure.isExposureCompensationSupported && step>0f && exposure.exposureCompensationRange.lower<0) {
+            if(useBracket && i==count-1 && exposure.isExposureCompensationSupported && step>0f && exposure.exposureCompensationRange.lower<0) {
                 if(manual) {clearManual();manual=false}
                 bracket=ev((-0.8f/step).roundToInt().coerceAtMost(-1))
             }
@@ -128,7 +131,7 @@ internal suspend fun shootNightBurst(activity: ComponentActivity,image: ImageCap
     } finally {
         withContext(NonCancellable) {
             if(tripod) clearManual()
-            if(exposure.isExposureCompensationSupported) ev(originalIndex)
+            if(evRequested) ev(originalIndex)
         }
     }
 }

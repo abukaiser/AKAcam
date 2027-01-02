@@ -37,3 +37,13 @@ internal fun processNightBurst(activity: ComponentActivity,frames: List<NightFra
     val result=saveComputationalPhoto(activity,frames,name+"_night.jpg",true)
     return NightResult(result.uri,result.used,frames.size,result.width,result.height)
 }
+
+// Fast Night preserves original dimensions and metadata; no burst or alignment pass.
+internal fun processFastNight(activity:ComponentActivity,original:File,name:String):Pair<Uri,Boolean> {
+    val enhanced=renderFastPhoto(activity,original,SelfieOptions(),night=true)
+    try {
+        val source=enhanced ?: original
+        val uri=persistNightFile(activity,name) { output -> source.inputStream().use { it.copyTo(output) } }
+        return uri to (enhanced!=null)
+    } finally { enhanced?.delete() }
+}

@@ -1,4 +1,4 @@
-# AKAcam — cloud development preview (0.10.6)
+# AKAcam — cloud development preview (0.10.7)
 
 An original professional Android camera app by Abu Kaiser. This repository contains the development previews, not a complete production release.
 
@@ -249,3 +249,10 @@ The update checker, downloads, release history and sharing now use the public `a
 - Gallery zoom uses drawable intrinsic dimensions for correct fit/pan across display densities. If high-resolution hardware bitmap decoding fails, retry with bounded 8 MP and 4 MP software previews; original saved photos are not modified.
 - Android 10 minimum, package ID, updater verification and pinned permanent signing certificate unchanged.
 - Compatibility branch passed compile, lint and unit tests. Android 10, 13, 15 and 16 emulator jobs were cancelled during virtual device preparation before runtime tests. This is a signed development preview, not a claim of verified support on every Android device. Real sensor performance and OEM camera behavior remain unverified.
+
+
+## v0.10.7 — Fast Night capture
+
+- Night Fast is the default dedicated Night mode on both lenses. A single standard full-resolution JPEG is captured with latency priority, no burst or exposure bracket, then enhanced using the bounded edge-aware night renderer in a background save queue. Original JPEG is retained if processing is too expensive. Up to two photos can await saving; the shutter is released once capture completes.
+- Night Stack, Ultra, Tripod and supported device Night Auto remain available for stronger noise reduction and dynamic range. Handheld Stack skips redundant exposure adjustments and brackets highlights only when necessary. Multi-frame modes inherently take longer.
+- Capture has an eight-second timeout and reopens the session if the camera driver stalls. Actual device latency and quality remain unverified; single-frame Night is a speed/quality tradeoff in very dark scenes. Android 10 minimum, signing key and updater unchanged.

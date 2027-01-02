@@ -396,7 +396,7 @@ internal fun fastCleanPixel(center:Int,left:Int,right:Int,above:Int,below:Int,is
 
 // Time limit is cooperative between rows; platform decode/encode may take longer.
 // A missed budget returns the untouched original rather than partial output.
-internal fun renderFastPhoto(context:Context,original:File,selfie:SelfieOptions):File? {
+internal fun renderFastPhoto(context:Context,original:File,selfie:SelfieOptions,night:Boolean=false):File? {
     val deadline=android.os.SystemClock.elapsedRealtime()+3500L
     var output:Bitmap?=null
     var temp:File?=null
@@ -408,7 +408,7 @@ internal fun renderFastPhoto(context:Context,original:File,selfie:SelfieOptions)
         val available=rt.maxMemory()-(rt.totalMemory()-rt.freeMemory())
         if(w<3||h<3||w.toLong()*h*4+16L*1024*1024>available*2/3)return null
         val noise=iso(original)
-        val profile=sample(original,noise,false)?.profile ?: return null
+        val profile=sample(original,noise,night)?.profile ?: return null
         val masks=if(selfie.enabled || (!selfie.frontCamera && profile.light!=SceneLight.DAYLIGHT)) detectSelfieMasks(original) else emptyList()
         val grade=FastSceneColor(profile)
         val image=BitmapFactory.decodeFile(original.absolutePath,BitmapFactory.Options().apply{
